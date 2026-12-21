@@ -1,12 +1,19 @@
 'use client';
 
-import { ComponentRef, useEffect, useMemo, useRef } from 'react';
+import { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import Tower, { floorCenterY } from './Tower';
 import { ARRIVAL_STOPS } from '@/data/project';
 import type { Light } from '@/data/units';
+
+interface ProjectedPin {
+  id: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
 
 interface SceneProps {
   light: Light;
@@ -190,6 +197,40 @@ function CameraRig({
   );
 }
 
+/** Projects 3D world-space arrival marker pins to 2D screen coordinates with zero React 19 portal bugs */
+function ArrivalPinProjector({
+  active,
+  onUpdate,
+}: {
+  active: boolean;
+  onUpdate: (pins: ProjectedPin[]) => void;
+}) {
+  const { camera, size } = useThree();
+  const vec = useMemo(() => new THREE.Vector3(), []);
+  const frameSkip = useRef(0);
+
+  useFrame(() => {
+    if (!active) return;
+    frameSkip.current += 1;
+    if (frameSkip.current % 2 !== 0) return;
+
+    const next: ProjectedPin[] = ARRIVAL_STOPS.map((stop) => {
+      vec.set(stop.marker[0], stop.marker[1], stop.marker[2]);
+      vec.project(camera);
+      const visible = vec.z >= -1 && vec.z <= 1;
+      return {
+        id: stop.id,
+        x: (vec.x * 0.5 + 0.5) * size.width,
+        y: (-vec.y * 0.5 + 0.5) * size.height,
+        visible,
+      };
+    });
+    onUpdate(next);
+  });
+
+  return null;
+}
+
 export default function Scene({
   light,
   active,
@@ -204,86 +245,119 @@ export default function Scene({
   onHeadingChange,
 }: SceneProps) {
   const L = LIGHTS[light];
+  const [pins, setPins] = useState<ProjectedPin[]>([]);
 
   return (
-    <Canvas
-      shadows
-      dpr={[1, 2]}
-      camera={{ position: [4.5, 16.5, 49], fov: 40, near: 0.4, far: 300 }}
-      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
-      frameloop={active ? 'always' : 'never'}
-    >
-      <color attach="background" args={[L.bg]} />
-      <fog attach="fog" args={[L.fog, 42, 132]} />
+    <div className="relative h-full w-full">
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        camera={{ position: [5.0, 17.5, 56], fov: 40, near: 0.4, far: 300 }}
+        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
+        frameloop={active ? 'always' : 'never'}
+      >
+        <color attach="background" args={[L.bg]} />
+        <fog attach="fog" args={[L.fog, 42, 132]} />
 
-      <GradientSky light={light} />
-      {light === 'night' && <Stars radius={125} count={1800} factor={3.2} fade />}
+        <GradientSky light={light} />
+        {light === 'night' && <Stars radius={125} count={1800} factor={3.2} fade />}
 
-      {/* Golden-hour sun disc glow low on the horizon (reference video mood!) */}
-      {light === 'golden' && (
-        <mesh position={[-68, 12, -88]}>
-          <sphereGeometry args={[8.5, 24, 24]} />
-          <meshBasicMaterial color="#ffe2b3" transparent opacity={0.92} fog={false} />
-        </mesh>
-      )}
+        {/* Golden-hour sun disc glow low on the horizon (reference video mood!) */}
+        {light === 'golden' && (
+          <mesh position={[-68, 12, -88]}>
+            <sphereGeometry args={[8.5, 24, 24]} />
+            <meshBasicMaterial color="#ffe2b3" transparent opacity={0.92} fog={false} />
+          </mesh>
+        )}
 
-      <Environment key={light} resolution={128} frames={1}>
-        <Lightformer
-          form="rect"
-          intensity={L.env * 2.1}
-          position={[-18, 10, 12]}
-          scale={[24, 14, 1]}
+        <Environment key={light} resolution={128} frames={1}>
+          <Lightformer
+            form="rect"
+            intensity={L.env * 2.1}
+            position={[-18, 10, 12]}
+            scale={[24, 14, 1]}
+            color={L.sun}
+          />
+          <Lightformer
+            form="ring"
+            intensity={L.env * 0.9}
+            position={[0, 24, 0]}
+            rotation={[Math.PI / 2, 0, 0]}
+            scale={22}
+            color={L.hemiSky}
+          />
+        </Environment>
+
+        <ambientLight intensity={L.amb} />
+        <hemisphereLight args={[L.hemiSky, L.hemiGround, light === 'night' ? 0.25 : 0.65]} />
+        <directionalLight
+          position={L.sunPos}
           color={L.sun}
+          intensity={L.sunInt}
+          castShadow
+          shadow-mapSize={[2048, 2048]}
+          shadow-camera-left={-30}
+          shadow-camera-right={30}
+          shadow-camera-top={36}
+          shadow-camera-bottom={-10}
+          shadow-bias={-0.0003}
         />
-        <Lightformer
-          form="ring"
-          intensity={L.env * 0.9}
-          position={[0, 24, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-          scale={22}
-          color={L.hemiSky}
+        {/* Gentle cool rim light separating Tower E from sunset hills */}
+        <directionalLight
+          position={[24, 18, -24]}
+          color={light === 'night' ? '#6380b8' : '#b7d0f0'}
+          intensity={light === 'night' ? 0.55 : 0.52}
         />
-      </Environment>
 
-      <ambientLight intensity={L.amb} />
-      <hemisphereLight args={[L.hemiSky, L.hemiGround, light === 'night' ? 0.25 : 0.65]} />
-      <directionalLight
-        position={L.sunPos}
-        color={L.sun}
-        intensity={L.sunInt}
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-30}
-        shadow-camera-right={30}
-        shadow-camera-top={36}
-        shadow-camera-bottom={-10}
-        shadow-bias={-0.0003}
-      />
-      {/* Gentle cool rim light separating Tower E from sunset hills */}
-      <directionalLight
-        position={[24, 18, -24]}
-        color={light === 'night' ? '#6380b8' : '#b7d0f0'}
-        intensity={light === 'night' ? 0.55 : 0.52}
-      />
+        <Tower
+          light={light}
+          selectedFloor={selectedFloor}
+          hoveredFloor={hoveredFloor}
+          onHoverFloor={onHoverFloor}
+          onSelectFloor={onSelectFloor}
+          arrivalMode={arrivalMode}
+        />
 
-      <Tower
-        light={light}
-        selectedFloor={selectedFloor}
-        hoveredFloor={hoveredFloor}
-        onHoverFloor={onHoverFloor}
-        onSelectFloor={onSelectFloor}
-        arrivalMode={arrivalMode}
-        activeStopId={activeStopId}
-        onPickStop={onPickStop}
-      />
+        <CameraRig
+          selectedFloor={selectedFloor}
+          arrivalMode={arrivalMode}
+          activeStopId={activeStopId}
+          focusKey={focusKey}
+          onHeadingChange={onHeadingChange}
+        />
 
-      <CameraRig
-        selectedFloor={selectedFloor}
-        arrivalMode={arrivalMode}
-        activeStopId={activeStopId}
-        focusKey={focusKey}
-        onHeadingChange={onHeadingChange}
-      />
-    </Canvas>
+        <ArrivalPinProjector active={arrivalMode && active} onUpdate={setPins} />
+      </Canvas>
+
+      {/* Pure React screen-space Arrival pins (zero drei <Html> removeChild errors!) */}
+      {arrivalMode && (
+        <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          {ARRIVAL_STOPS.map((stop) => {
+            const p = pins.find((pin) => pin.id === stop.id);
+            if (!p || !p.visible) return null;
+            const isActive = activeStopId === stop.id;
+            return (
+              <button
+                key={stop.id}
+                type="button"
+                onClick={() => onPickStop(stop.id)}
+                aria-label={`${stop.number} ${stop.title}`}
+                style={{
+                  left: `${p.x}px`,
+                  top: `${p.y}px`,
+                }}
+                className={`pointer-events-auto absolute flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border text-xs font-semibold transition-transform duration-150 ${
+                  isActive
+                    ? 'scale-110 border-white bg-white text-[#11151d] shadow-[0_0_24px_rgba(255,255,255,0.65)] animate-pin-pulse'
+                    : 'border-white/55 bg-[#141820]/82 text-white backdrop-blur-md hover:scale-105 hover:bg-white hover:text-[#11151d]'
+                }`}
+              >
+                {stop.number}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

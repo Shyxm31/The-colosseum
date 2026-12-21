@@ -1,9 +1,8 @@
 'use client';
 
 import { useMemo, useRef, useEffect } from 'react';
-import { Html } from '@react-three/drei';
 import * as THREE from 'three';
-import { ARRIVAL_STOPS, REFUGE_FLOORS, TOTAL_FLOORS } from '@/data/project';
+import { REFUGE_FLOORS, TOTAL_FLOORS } from '@/data/project';
 import type { Light } from '@/data/units';
 
 export const PODIUM_H = 3.2;
@@ -25,8 +24,6 @@ export interface TowerProps {
   onHoverFloor: (floor: number | null) => void;
   onSelectFloor: (floor: number) => void;
   arrivalMode?: boolean;
-  activeStopId?: string;
-  onPickStop?: (id: string) => void;
 }
 
 function hash(n: number): number {
@@ -478,8 +475,6 @@ export default function Tower({
   onHoverFloor,
   onSelectFloor,
   arrivalMode = false,
-  activeStopId = 'entrance',
-  onPickStop,
 }: TowerProps) {
   const isNight = light === 'night';
   const isGolden = light === 'golden';
@@ -763,32 +758,6 @@ export default function Tower({
       {/* Companion Towers C & D softly framing Tower E (PDF p. 14) */}
       <CompanionTower position={[-19, 0, -16]} floors={24} width={7.2} depth={4.8} light={light} seed={31} />
       <CompanionTower position={[20, 0, -19]} floors={22} width={7.0} depth={4.6} light={light} seed={53} />
-
-      {/* Arrival mode numbered floating pins (stable uniform screen size — no giant scaling or removeChild bug!) */}
-      <group visible={arrivalMode}>
-        {arrivalMode &&
-          ARRIVAL_STOPS.map((stop) => {
-            const isActive = activeStopId === stop.id;
-            return (
-              <Html key={`pin-${stop.id}`} position={stop.marker} center zIndexRange={[20, 0]}>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPickStop?.(stop.id);
-                  }}
-                  aria-label={`${stop.number} ${stop.title}`}
-                  className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-xs font-semibold transition-all duration-200 ${
-                    isActive
-                      ? 'scale-110 border-white bg-white text-[#11151d] shadow-[0_0_24px_rgba(255,255,255,0.65)] animate-pin-pulse'
-                      : 'border-white/55 bg-[#141820]/82 text-white backdrop-blur-md hover:scale-105 hover:bg-white hover:text-[#11151d]'
-                  }`}
-                >
-                  {stop.number}
-                </button>
-              </Html>
-            );
-          })}
-      </group>
 
       {/* Warm arrival avenue bollards */}
       {[9.5, 13, 16.5, 20].flatMap((z) =>

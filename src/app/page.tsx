@@ -183,9 +183,9 @@ export default function Home() {
         </div>
       )}
 
-      {/* Subtle top atmospheric readability scrim */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-black/45 via-black/15 to-transparent" />
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-36 bg-gradient-to-t from-black/50 via-black/15 to-transparent" />
+      {/* Subtle top & bottom atmospheric readability scrims */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-black/50 via-black/18 to-transparent" />
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-black/70 via-black/28 to-transparent" />
 
       {/* 3. Persistent Minimal Top Navigation Bar (exact video layout!) */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between px-5 pt-5 md:px-7 md:pt-6">
@@ -198,7 +198,7 @@ export default function Home() {
             <h1 className="text-[13px] font-semibold uppercase tracking-[0.22em] text-white md:text-sm">
               {PROJECT.shortTitle}
             </h1>
-            <p className="mt-0.5 text-[9.5px] font-medium uppercase tracking-[0.2em] text-white/62 md:text-[10px]">
+            <p className="mt-0.5 whitespace-nowrap text-[9.5px] font-medium uppercase tracking-[0.2em] text-white/75 md:text-[10px]">
               {PROJECT.subtitle}
             </p>
           </button>
@@ -277,7 +277,7 @@ export default function Home() {
 
           <button
             onClick={() => setBookingOpen(true)}
-            className="hud-pill-white cursor-pointer rounded-full px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em]"
+            className="hud-pill-white cursor-pointer whitespace-nowrap rounded-full px-5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em]"
           >
             Book a viewing
           </button>
@@ -438,7 +438,7 @@ export default function Home() {
 
       {/* Subtle Bottom-Left Hint when no floor is hovered in RESIDENCES mode */}
       {tab === 'residences' && previewFloor === null && (
-        <div className="pointer-events-none fixed bottom-6 left-5 z-20 flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-white/55 md:left-7 md:bottom-7">
+        <div className="pointer-events-none fixed bottom-6 left-5 z-20 flex items-center gap-2 rounded-full border border-white/15 bg-black/35 px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] text-white/80 backdrop-blur-md md:left-7 md:bottom-7">
           <Compass className="h-3.5 w-3.5 text-[#f0cf8e]" />
           <span>Drag to orbit · Hover or click any floor</span>
         </div>
@@ -447,13 +447,13 @@ export default function Home() {
       {/* 6. Bottom-Left Minimal Unit Switcher in PENTHOUSE / Cutaway Mode */}
       {isCutaway && (
         <div className="pointer-events-auto fixed bottom-6 left-5 z-30 flex flex-col gap-2 md:left-7 md:bottom-7">
-          <div>
+          <div className="rounded-2xl border border-white/10 bg-black/40 px-4 py-2.5 backdrop-blur-md">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.22em] text-[#f0cf8e]">
               {activeTierForCutaway.name} · Floor {cutawayFloor}
             </p>
             <h2 className="mt-0.5 text-xl font-medium tracking-tight text-white md:text-2xl">
               {activeUnitInfo.label}{' '}
-              <span className="text-sm font-normal text-white/55">
+              <span className="text-sm font-normal text-white/75">
                 · {activeUnitInfo.rera} RERA
               </span>
             </h2>
@@ -474,7 +474,7 @@ export default function Home() {
               </button>
             ))}
           </div>
-          <p className="text-[10px] uppercase tracking-[0.18em] text-white/50">
+          <p className="text-[10px] uppercase tracking-[0.18em] text-white/75 drop-shadow">
             Click numbered pins (01–06) for live 180° room view
           </p>
         </div>
@@ -550,6 +550,8 @@ export default function Home() {
       {liveRoomState && (
         <RoomLiveModal
           unitKey={unitKey}
+          unitLabel={activeUnitInfo.label}
+          unitRera={activeUnitInfo.rera}
           floor={cutawayFloor}
           tierName={activeTierForCutaway.name}
           room={liveRoomState.room}

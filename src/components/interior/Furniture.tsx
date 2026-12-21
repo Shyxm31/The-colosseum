@@ -220,7 +220,7 @@ function DiningSet({ o }: { o: ZoneOpts }) {
 }
 
 /* ---------------------------------------------------------------- bedroom */
-function BedSet({ w, d, o }: { w: number; d: number; o: ZoneOpts }) {
+function BedSet({ d, o }: { w: number; d: number; o: ZoneOpts }) {
   const bw = o.king ? 1.8 : 1.6;
   const z0 = -d / 2;
   return (

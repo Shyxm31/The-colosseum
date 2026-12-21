@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Html, Lightformer, OrbitControls } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   INTERIORS,
@@ -182,9 +182,9 @@ function CutawayCameraRig({
 
   useEffect(() => {
     const span = Math.max(layout.w, layout.d);
-    // Offset slightly right-of-center to leave breathing room for the right floor panel
-    goalPos.current.set(layout.w * 0.62, span * 0.96, layout.d * 1.18);
-    goalTgt.current.set(layout.w * 0.56, 0.2, layout.d * 0.48);
+    // Centered cleanly with breathing room above top bar, right panel, and bottom unit bar
+    goalPos.current.set(layout.w * 0.56, span * 1.18, layout.d * 1.38);
+    goalTgt.current.set(layout.w * 0.56, -0.4, layout.d * 0.49);
     flying.current = true;
   }, [layout]);
 
@@ -240,6 +240,45 @@ function pickHotspotRooms(layout: InteriorLayout): InteriorRoom[] {
   return sorted.slice(0, 6);
 }
 
+interface ProjectedRoomPin {
+  id: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+/** Projects 3D room hotspot positions to 2D screen coordinates — zero React 19 portal bugs! */
+function RoomPinProjector({
+  rooms,
+  onUpdate,
+}: {
+  rooms: InteriorRoom[];
+  onUpdate: (pins: ProjectedRoomPin[]) => void;
+}) {
+  const { camera, size } = useThree();
+  const vec = useMemo(() => new THREE.Vector3(), []);
+  const frameSkip = useRef(0);
+
+  useFrame(() => {
+    frameSkip.current += 1;
+    if (frameSkip.current % 2 !== 0) return;
+
+    const next: ProjectedRoomPin[] = rooms.map((r) => {
+      vec.set(r.x + r.w / 2, 1.55, r.z + r.d / 2);
+      vec.project(camera);
+      return {
+        id: r.id,
+        x: (vec.x * 0.5 + 0.5) * size.width,
+        y: (-vec.y * 0.5 + 0.5) * size.height,
+        visible: vec.z >= -1 && vec.z <= 1,
+      };
+    });
+    onUpdate(next);
+  });
+
+  return null;
+}
+
 export default function CutawayScene({
   unitKey,
   floor,
@@ -250,87 +289,92 @@ export default function CutawayScene({
   const layout = INTERIORS[unitKey];
   const P = CUT_PRESET[light];
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [projectedPins, setProjectedPins] = useState<ProjectedRoomPin[]>([]);
 
   const hotspotRooms = useMemo(() => pickHotspotRooms(layout), [layout]);
   const span = Math.max(layout.w, layout.d);
 
   return (
-    <Canvas
-      shadows
-      dpr={[1, 2]}
-      camera={{
-        position: [layout.w * 0.62, span * 0.96, layout.d * 1.18],
-        fov: 42,
-        near: 0.2,
-        far: 180,
-      }}
-      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.06 }}
-    >
-      <color attach="background" args={[P.bg]} />
-      <fog attach="fog" args={[P.fog, 28, 86]} />
+    <div className="relative h-full w-full">
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        camera={{
+          position: [layout.w * 0.56, span * 1.18, layout.d * 1.38],
+          fov: 42,
+          near: 0.2,
+          far: 180,
+        }}
+        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.06 }}
+      >
+        <color attach="background" args={[P.bg]} />
+        <fog attach="fog" args={[P.fog, 28, 86]} />
 
-      <hemisphereLight args={[P.hemiSky, P.hemiGround, P.hemiI]} />
-      <directionalLight
-        color={P.sun}
-        intensity={P.sunI}
-        position={[layout.w / 2 + 12, 22, layout.d / 2 + 10]}
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-18}
-        shadow-camera-right={18}
-        shadow-camera-top={18}
-        shadow-camera-bottom={-18}
-        shadow-bias={-0.0004}
-      />
-      <Environment key={light} frames={1} resolution={64}>
-        <Lightformer
-          form="rect"
-          intensity={P.env * 2.2}
-          position={[0, 10, -8]}
-          scale={[24, 10, 1]}
+        <hemisphereLight args={[P.hemiSky, P.hemiGround, P.hemiI]} />
+        <directionalLight
           color={P.sun}
+          intensity={P.sunI}
+          position={[layout.w / 2 + 12, 22, layout.d / 2 + 10]}
+          castShadow
+          shadow-mapSize={[2048, 2048]}
+          shadow-camera-left={-18}
+          shadow-camera-right={18}
+          shadow-camera-top={18}
+          shadow-camera-bottom={-18}
+          shadow-bias={-0.0004}
         />
-        <Lightformer
-          form="rect"
-          intensity={P.env}
-          position={[0, 12, 8]}
-          rotation-x={Math.PI / 2}
-          scale={[22, 22, 1]}
-          color="#ffffff"
-        />
-      </Environment>
+        <Environment key={light} frames={1} resolution={64}>
+          <Lightformer
+            form="rect"
+            intensity={P.env * 2.2}
+            position={[0, 10, -8]}
+            scale={[24, 10, 1]}
+            color={P.sun}
+          />
+          <Lightformer
+            form="rect"
+            intensity={P.env}
+            position={[0, 12, 8]}
+            rotation-x={Math.PI / 2}
+            scale={[22, 22, 1]}
+            color="#ffffff"
+          />
+        </Environment>
 
-      {/* Misty canopy & tower shaft beneath the floating open-top residence */}
-      <MistyCanopyBelow layout={layout} night={light === 'night'} />
-      <TowerShaftUnder layout={layout} night={light === 'night'} />
+        {/* Misty canopy & tower shaft beneath the floating open-top residence */}
+        <MistyCanopyBelow layout={layout} night={light === 'night'} />
+        <TowerShaftUnder layout={layout} night={light === 'night'} />
 
-      {/* Full architectural cutaway interior */}
-      <LightCtx.Provider value={P.lamps}>
-        <Shell layout={layout} mode={light} ceilingVisible={false} />
-        {layout.zones.map((z, i) => (
-          <ZoneView key={i} z={z} />
-        ))}
-      </LightCtx.Provider>
+        {/* Full architectural cutaway interior */}
+        <LightCtx.Provider value={P.lamps}>
+          <Shell layout={layout} mode={light} ceilingVisible={false} />
+          {layout.zones.map((z, i) => (
+            <ZoneView key={i} z={z} />
+          ))}
+        </LightCtx.Provider>
 
-      {/* Numbered Room Hotspot Pins 01..06 with Hover Preview Card (reference frame_03 & frame_09!) */}
-      {hotspotRooms.map((r, i) => {
-        const num = String(i + 1).padStart(2, '0');
-        const isHov = hoveredId === r.id;
-        return (
-          <Html
-            key={`${unitKey}-${r.id}`}
-            position={[r.x + r.w / 2, 1.35, r.z + r.d / 2]}
-            center
-            zIndexRange={[20, 0]}
-          >
+        <CutawayCameraRig layout={layout} onHeadingChange={onHeadingChange} />
+        <RoomPinProjector rooms={hotspotRooms} onUpdate={setProjectedPins} />
+      </Canvas>
+
+      {/* Pure React screen-space numbered room hotspots (01..06) with hover popover (frame_03 & frame_09!) */}
+      <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+        {hotspotRooms.map((r, i) => {
+          const num = String(i + 1).padStart(2, '0');
+          const pin = projectedPins.find((p) => p.id === r.id);
+          if (!pin || !pin.visible) return null;
+          const isHov = hoveredId === r.id;
+
+          return (
             <div
-              className="relative flex flex-col items-center"
+              key={`${unitKey}-${r.id}`}
+              style={{ left: `${pin.x}px`, top: `${pin.y}px` }}
               onMouseEnter={() => setHoveredId(r.id)}
               onMouseLeave={() => setHoveredId(null)}
+              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2"
             >
-              {/* Hover Preview Card (matching frame_09!) */}
               {isHov && (
-                <div className="animate-fade-up pointer-events-none absolute bottom-11 left-1/2 w-56 -translate-x-1/2 overflow-hidden rounded-2xl border border-white/22 bg-[#13171f]/82 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-xl">
+                <div className="animate-fade-up pointer-events-none absolute bottom-11 left-1/2 z-30 w-56 -translate-x-1/2 overflow-hidden rounded-2xl border border-white/22 bg-[#13171f]/86 shadow-[0_24px_60px_rgba(0,0,0,0.58)] backdrop-blur-xl">
                   <div className="h-28 w-full overflow-hidden border-b border-white/10 bg-[#1a1f28]">
                     <MiniPlanThumb
                       unitKey={unitKey}
@@ -354,25 +398,24 @@ export default function CutawayScene({
               )}
 
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectRoom(r, i + 1, hotspotRooms);
                 }}
                 aria-label={`${num} ${r.label}`}
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-[11px] font-semibold tracking-wider transition-all duration-200 ${
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-[11px] font-semibold tracking-wider transition-all duration-150 ${
                   isHov
                     ? 'scale-115 border-white bg-white text-[#11151d] shadow-[0_0_24px_rgba(255,255,255,0.65)]'
-                    : 'border-white/55 bg-[#12161d]/76 text-white backdrop-blur-md hover:scale-105 hover:bg-white hover:text-[#11151d]'
+                    : 'border-white/60 bg-[#12161d]/80 text-white backdrop-blur-md hover:scale-105 hover:bg-white hover:text-[#11151d]'
                 }`}
               >
                 {num}
               </button>
             </div>
-          </Html>
-        );
-      })}
-
-      <CutawayCameraRig layout={layout} onHeadingChange={onHeadingChange} />
-    </Canvas>
+          );
+        })}
+      </div>
+    </div>
   );
 }
