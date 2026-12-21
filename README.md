@@ -47,7 +47,7 @@ Explore the full tower floor by floor, inspect furnished open-top 3D residence c
 | Styling | [Tailwind CSS v4](https://tailwindcss.com/) |
 | Icons | [Lucide React](https://lucide.dev/) |
 | Fonts | `Manrope` & `Cormorant Garamond` via `next/font/google` |
-| Deployment | Static export (`out/`) configured for Cloudflare Workers / Pages, Vercel & Netlify |
+| Deployment | [Cloudflare Workers](https://workers.cloudflare.com/) (Static Assets via `wrangler.jsonc`) |
 
 ---
 
@@ -110,24 +110,33 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ---
 
-## Deployment
+## Deployment (Cloudflare)
 
-This app is configured as a **static export** (`output: "export"`, `images: { unoptimized: true }` in `next.config.ts`), producing a standalone `out/` folder with no server runtime required.
+This site is configured as a static Next.js export (`output: "export"`, `images: { unoptimized: true }` in `next.config.ts`) and deployed on **Cloudflare Workers** using Static Assets configured in `wrangler.jsonc`:
 
-### Cloudflare Workers (Static Assets)
-Already configured via `wrangler.jsonc` (`"assets": { "directory": "./out" }`):
+```jsonc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "the-colosseum",
+  "compatibility_date": "2025-12-01",
+  "assets": {
+    "directory": "./out"
+  }
+}
+```
+
+### Cloudflare Dashboard Build Settings
 - **Build command:** `npm run build`
 - **Deploy command:** `npx wrangler deploy`
+- **Root directory:** `/`
 
-### Cloudflare Pages
-- **Build command:** `npm run build`
-- **Build output directory:** `out`
+### Manual Deploy via Wrangler CLI
+```bash
+npm run build
+npx wrangler deploy
+```
 
-### Vercel / Netlify
-- **Build command:** `npm run build`
-- **Output / Publish directory:** `out` (auto-detected on Vercel)
-
-> **Tip:** Make sure your latest local changes are committed and pushed to `origin/master` before triggering a Git-based deploy.
+> **Note:** Push commits to `origin/master` to trigger automatic Cloudflare deployments.
 
 ---
 
