@@ -73,7 +73,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Starts the Next.js development server with Turbopack |
+| `npm run dev` | Starts the Next.js development server |
 | `npm run build` | Builds the production app and exports static files to `out/` |
 | `npm run start` | Serves the production Next.js app locally |
 | `npm run lint` | Runs ESLint across the project |

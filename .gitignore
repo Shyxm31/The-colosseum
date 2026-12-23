@@ -36,6 +36,11 @@ yarn-error.log*
 # vercel
 .vercel
 
+# large local Blender assets & editable .blend files (keep lightweight public/renders/*.jpg in git!)
+/blender_assets/
+/blender_output/
+/blender_scripts/interiors_dump.json
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

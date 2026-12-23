@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -22,12 +22,70 @@ interface RoomLiveModalProps {
   floor: number;
   tierName: string;
   room: InteriorRoom;
-  roomIndex: number; // 1-based hotspot number
+  roomIndex: number;
   rooms: InteriorRoom[];
   lighting: LightingMode;
   onSelectRoom: (roomId: string) => void;
   onClose: () => void;
   onBook: () => void;
+}
+
+/** Map each room type to its real ray-traced Blender Cycles equirectangular panorama */
+function panoramaUrlForRoom(room: InteriorRoom): string | null {
+  if (room.id === 'living' || room.kind === 'living') return '/renders/pano_living.jpg';
+  if (room.kind === 'balcony') return '/renders/pano_balcony.jpg';
+  if (room.kind === 'dining') return '/renders/pano_dining.jpg';
+  if (room.kind === 'kitchen') return '/renders/pano_kitchen.jpg';
+  if (room.id === 'master') return '/renders/pano_master.jpg';
+  if (room.kind === 'bedroom') return '/renders/pano_bedroom2.jpg';
+  return null;
+}
+
+/** Single-draw-call equirectangular Blender Cycles panorama sphere — locked 60 FPS! */
+function PanoramaSphere({
+  url,
+  yawTargetRef,
+  pitchTargetRef,
+}: {
+  url: string;
+  yawTargetRef: React.MutableRefObject<number>;
+  pitchTargetRef: React.MutableRefObject<number>;
+}) {
+  const tex = useLoader(THREE.TextureLoader, url);
+  const { camera } = useThree();
+  const smoothYaw = useRef(0);
+  const smoothPitch = useRef(0);
+
+  useEffect(() => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.needsUpdate = true;
+    camera.position.set(0, 0, 0);
+    yawTargetRef.current = 0;
+    pitchTargetRef.current = 0;
+    smoothYaw.current = 0;
+    smoothPitch.current = 0;
+  }, [tex, camera, yawTargetRef, pitchTargetRef]);
+
+  useFrame((_, dt) => {
+    const k = 1 - Math.exp(-9 * Math.min(dt, 0.05));
+    smoothYaw.current = THREE.MathUtils.lerp(smoothYaw.current, yawTargetRef.current, k);
+    smoothPitch.current = THREE.MathUtils.lerp(smoothPitch.current, pitchTargetRef.current, k);
+    const yaw = smoothYaw.current;
+    const pitch = smoothPitch.current;
+    camera.lookAt(
+      Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+    );
+  });
+
+  return (
+    <mesh scale={[-1, 1, 1]}>
+      <sphereGeometry args={[12, 48, 32]} />
+      <meshBasicMaterial map={tex} side={THREE.BackSide} />
+    </mesh>
+  );
 }
 
 const PRESETS: Record<
@@ -44,43 +102,13 @@ const PRESETS: Record<
     env: number;
   }
 > = {
-  day: {
-    bg: '#c9dceb',
-    sun: '#fff6e8',
-    sunI: 2.5,
-    sunPos: [10, 14, 10],
-    hemiSky: '#f2f7ff',
-    hemiGround: '#a8967c',
-    hemiI: 1.0,
-    lamps: 0.15,
-    env: 0.95,
-  },
-  golden: {
-    bg: '#dfae80',
-    sun: '#ffc27e',
-    sunI: 2.75,
-    sunPos: [18, 9, 12],
-    hemiSky: '#ffdfbe',
-    hemiGround: '#7a5d42',
-    hemiI: 0.72,
-    lamps: 0.55,
-    env: 0.85,
-  },
-  night: {
-    bg: '#0c1220',
-    sun: '#8ca5e6',
-    sunI: 0.5,
-    sunPos: [-8, 18, 10],
-    hemiSky: '#43537d',
-    hemiGround: '#1a1815',
-    hemiI: 0.35,
-    lamps: 1.15,
-    env: 0.25,
-  },
+  day: { bg: '#c9dceb', sun: '#fff6e8', sunI: 2.5, sunPos: [10, 14, 10], hemiSky: '#f2f7ff', hemiGround: '#a8967c', hemiI: 1.0, lamps: 0.15, env: 0.95 },
+  golden: { bg: '#dfae80', sun: '#ffc27e', sunI: 2.75, sunPos: [18, 9, 12], hemiSky: '#ffdfbe', hemiGround: '#7a5d42', hemiI: 0.72, lamps: 0.55, env: 0.85 },
+  night: { bg: '#0c1220', sun: '#8ca5e6', sunI: 0.5, sunPos: [-8, 18, 10], hemiSky: '#43537d', hemiGround: '#1a1815', hemiI: 0.35, lamps: 1.15, env: 0.25 },
 };
 
-/** Interactive 180° inside-the-room panoramic camera controlled via pointer drag */
-function PanoramaCamera({
+/** Fallback live 3D camera inside rooms without a dedicated panorama render */
+function FallbackRoomCamera({
   layout,
   room,
   yawTargetRef,
@@ -95,7 +123,6 @@ function PanoramaCamera({
   const smoothYaw = useRef(0);
   const smoothPitch = useRef(-0.04);
 
-  // Place camera smoothly inside the selected room near eye level (1.45m) looking toward center
   const basePose = useMemo(() => {
     const cx = room.x + room.w / 2;
     const cz = room.z + room.d / 2;
@@ -119,28 +146,25 @@ function PanoramaCamera({
     const k = 1 - Math.exp(-8 * Math.min(dt, 0.05));
     smoothYaw.current = THREE.MathUtils.lerp(smoothYaw.current, yawTargetRef.current, k);
     smoothPitch.current = THREE.MathUtils.lerp(smoothPitch.current, pitchTargetRef.current, k);
-
     const yaw = basePose.baseYaw + smoothYaw.current;
     const pitch = smoothPitch.current;
-    const lookX = camera.position.x + Math.sin(yaw) * Math.cos(pitch);
-    const lookY = camera.position.y + Math.sin(pitch);
-    const lookZ = camera.position.z + Math.cos(yaw) * Math.cos(pitch);
-    camera.lookAt(lookX, lookY, lookZ);
+    camera.lookAt(
+      camera.position.x + Math.sin(yaw) * Math.cos(pitch),
+      camera.position.y + Math.sin(pitch),
+      camera.position.z + Math.cos(yaw) * Math.cos(pitch),
+    );
   });
 
   return null;
 }
 
-/** Live SVG radar/arc compass gauge matching reference frame_04 / frame_05 / frame_08 */
 function RadarGauge({ angleDeg }: { angleDeg: number }) {
-  // Clamp displayed angle between 0° and 180°
   const clamped = Math.max(0, Math.min(180, Math.round(angleDeg)));
   const rad = ((clamped - 90) * Math.PI) / 180;
   const cx = 26;
   const cy = 26;
   const r = 18;
   const fovHalf = (28 * Math.PI) / 180;
-
   const x1 = cx + Math.sin(rad - fovHalf) * r;
   const y1 = cy - Math.cos(rad - fovHalf) * r;
   const x2 = cx + Math.sin(rad + fovHalf) * r;
@@ -189,8 +213,9 @@ export default function RoomLiveModal({
 }: RoomLiveModalProps) {
   const layout = INTERIORS[unitKey];
   const P = PRESETS[lighting];
-  const yawTargetRef = useRef(0); // radians, clamped [-PI/2, PI/2] => full 180°
-  const pitchTargetRef = useRef(-0.03);
+  const panoUrl = panoramaUrlForRoom(room);
+  const yawTargetRef = useRef(0);
+  const pitchTargetRef = useRef(0);
   const draggingRef = useRef(false);
   const lastPtr = useRef({ x: 0, y: 0 });
   const [angleDeg, setAngleDeg] = useState(90);
@@ -227,17 +252,17 @@ export default function RoomLiveModal({
     lastPtr.current = { x: e.clientX, y: e.clientY };
 
     yawTargetRef.current = THREE.MathUtils.clamp(
-      yawTargetRef.current + dx * 0.006,
+      yawTargetRef.current + (panoUrl ? -dx : dx) * 0.006,
       -Math.PI / 2,
       Math.PI / 2,
     );
     pitchTargetRef.current = THREE.MathUtils.clamp(
       pitchTargetRef.current - dy * 0.0035,
-      -0.36,
-      0.28,
+      -0.38,
+      0.32,
     );
 
-    const deg = 90 - (yawTargetRef.current / (Math.PI / 2)) * 90;
+    const deg = 90 + (yawTargetRef.current / (Math.PI / 2)) * 90 * (panoUrl ? 1 : -1);
     setAngleDeg(deg);
   };
 
@@ -251,7 +276,7 @@ export default function RoomLiveModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#090c11]/72 p-4 backdrop-blur-2xl md:p-8"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#090c11]/75 p-4 backdrop-blur-2xl md:p-8"
       onClick={onClose}
     >
       <div
@@ -261,7 +286,6 @@ export default function RoomLiveModal({
         onClick={(e) => e.stopPropagation()}
         className="animate-modal-in relative flex w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#12161d] shadow-[0_40px_100px_rgba(0,0,0,0.65)]"
       >
-        {/* Interactive 3D Panoramic Viewport (overlays sit OUTSIDE pointer-capture container so clicks always work!) */}
         <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#12161d]">
           <div
             onPointerDown={handlePointerDown}
@@ -271,74 +295,63 @@ export default function RoomLiveModal({
             className="h-full w-full cursor-grab select-none active:cursor-grabbing"
           >
             <Canvas
-              shadows
-              dpr={[1, 2]}
+              dpr={[1, 1.5]}
               style={{ width: '100%', height: '100%', display: 'block' }}
-              camera={{ fov: 66, near: 0.06, far: 200 }}
-              gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
+              camera={{ fov: panoUrl ? 72 : 66, near: 0.06, far: 200 }}
+              gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: panoUrl ? 1.0 : 1.08 }}
             >
-              <color attach="background" args={[P.bg]} />
-              <fog attach="fog" args={[P.bg, 22, 90]} />
-              <hemisphereLight args={[P.hemiSky, P.hemiGround, P.hemiI]} />
-              <directionalLight
-                color={P.sun}
-                intensity={P.sunI}
-                position={[cx + P.sunPos[0], P.sunPos[1], cz + P.sunPos[2]]}
-                castShadow
-                shadow-mapSize={[1024, 1024]}
-              />
-              <pointLight
-                position={[room.x + room.w / 2, 2.35, room.z + room.d / 2]}
-                color="#ffe2b3"
-                intensity={1.6 + P.lamps * 2.2}
-                distance={9}
-              />
-              <Environment key={lighting} frames={1} resolution={64}>
-                <Lightformer
-                  form="rect"
-                  intensity={P.env * 2.2}
-                  position={[0, 6, -12]}
-                  scale={[22, 8, 1]}
-                  color={P.sun}
-                />
-                <Lightformer
-                  form="rect"
-                  intensity={P.env * 1.1}
-                  position={[0, 8, 6]}
-                  rotation-x={Math.PI / 2}
-                  scale={[18, 18, 1]}
-                  color="#ffffff"
-                />
-              </Environment>
-              <LightCtx.Provider value={P.lamps}>
-                <Shell
-                  layout={layout}
-                  mode={lighting}
-                  ceilingVisible
-                  showRoomLights={false}
-                />
-                {layout.zones.map((z, i) => (
-                  <ZoneView key={i} z={z} />
-                ))}
-              </LightCtx.Provider>
-              <PanoramaCamera
-                layout={layout}
-                room={room}
-                yawTargetRef={yawTargetRef}
-                pitchTargetRef={pitchTargetRef}
-              />
+              {panoUrl ? (
+                <Suspense fallback={null}>
+                  <PanoramaSphere
+                    key={panoUrl}
+                    url={panoUrl}
+                    yawTargetRef={yawTargetRef}
+                    pitchTargetRef={pitchTargetRef}
+                  />
+                </Suspense>
+              ) : (
+                <>
+                  <color attach="background" args={[P.bg]} />
+                  <fog attach="fog" args={[P.bg, 22, 90]} />
+                  <hemisphereLight args={[P.hemiSky, P.hemiGround, P.hemiI]} />
+                  <directionalLight
+                    color={P.sun}
+                    intensity={P.sunI}
+                    position={[cx + P.sunPos[0], P.sunPos[1], cz + P.sunPos[2]]}
+                  />
+                  <pointLight
+                    position={[room.x + room.w / 2, 2.35, room.z + room.d / 2]}
+                    color="#ffe2b3"
+                    intensity={1.6 + P.lamps * 2.2}
+                    distance={9}
+                  />
+                  <Environment key={lighting} frames={1} resolution={64}>
+                    <Lightformer form="rect" intensity={P.env * 2.2} position={[0, 6, -12]} scale={[22, 8, 1]} color={P.sun} />
+                    <Lightformer form="rect" intensity={P.env * 1.1} position={[0, 8, 6]} rotation-x={Math.PI / 2} scale={[18, 18, 1]} color="#ffffff" />
+                  </Environment>
+                  <LightCtx.Provider value={P.lamps}>
+                    <Shell layout={layout} mode={lighting} ceilingVisible showRoomLights={false} />
+                    {layout.zones.map((z, i) => (
+                      <ZoneView key={i} z={z} />
+                    ))}
+                  </LightCtx.Provider>
+                  <FallbackRoomCamera
+                    layout={layout}
+                    room={room}
+                    yawTargetRef={yawTargetRef}
+                    pitchTargetRef={pitchTargetRef}
+                  />
+                </>
+              )}
             </Canvas>
           </div>
 
-          {/* Soft vignette */}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/30" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/28" />
 
-          {/* Top-left live 180° compass radar (reference video signature!) */}
           <div className="pointer-events-none absolute left-5 top-5 z-10">
             <RadarGauge angleDeg={angleDeg} />
           </div>
 
-          {/* Top-right circular close button (sibling outside pointer-capture div!) */}
           <button
             type="button"
             onClick={onClose}
@@ -348,13 +361,12 @@ export default function RoomLiveModal({
             <X className="h-4 w-4" />
           </button>
 
-          {/* Subtle drag hint */}
-          <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border border-white/15 bg-black/45 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-white/80 backdrop-blur-md">
-            Drag left or right to pan 180°
+          <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-white/80 backdrop-blur-md">
+            {panoUrl && <span className="h-1.5 w-1.5 rounded-full bg-[#7ee0a8]" />}
+            <span>{panoUrl ? 'Cycles Ray-Traced · Drag to pan 180°' : 'Drag left or right to pan 180°'}</span>
           </div>
         </div>
 
-        {/* Bottom Metadata & CTA Bar (matching reference frame_04 / frame_08) */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 bg-[#141820] px-6 py-5">
           <div className="min-w-0">
             <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-white/55">
