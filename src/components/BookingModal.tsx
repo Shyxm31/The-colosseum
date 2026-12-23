@@ -20,7 +20,7 @@ export default function BookingModal({
   onClose: () => void;
 }) {
   const [floor, setFloor] = useState(initialFloor ?? 27);
-  const [unitKey, setUnitKey] = useState<UnitKey>(initialUnitKey ?? '4bhk');
+  const [unitKey, setUnitKey] = useState<UnitKey>(initialUnitKey ?? '4bhk-std');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [date, setDate] = useState('');

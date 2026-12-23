@@ -1,24 +1,25 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useMemo, useState } from 'react';
-import { Compass, Info, MapPin, Sparkles, X } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Compass, Info, MapPin, Sparkles, X } from 'lucide-react';
 import {
   ARRIVAL_STOPS,
   FLOOR_TIERS,
   PROJECT,
-  UNIT_CATALOG,
   floorDetailLine,
   floorStatus,
   floorSummary,
   floorTierFor,
   floorTitle,
+  getTowerFloorPlan,
   type AppTab,
   type Availability,
+  type FloorFlat,
 } from '@/data/project';
 import type { InteriorRoom, UnitKey } from '@/data/interiors';
 import type { Light } from '@/data/units';
-import { ArrivalCardArt, MiniPlanThumb } from '@/components/MiniPlanThumb';
+import { ArrivalCardArt, TowerFloorPlanThumb } from '@/components/MiniPlanThumb';
 import BookingModal from '@/components/BookingModal';
 
 const Scene = dynamic(() => import('@/components/Scene'), {
@@ -26,15 +27,6 @@ const Scene = dynamic(() => import('@/components/Scene'), {
   loading: () => (
     <div className="flex h-full w-full items-center justify-center bg-[#181d26] text-xs uppercase tracking-[0.28em] text-white/55">
       Loading The Colosseum…
-    </div>
-  ),
-});
-
-const CutawayScene = dynamic(() => import('@/components/CutawayScene'), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-full w-full items-center justify-center bg-[#2b2a26] text-xs uppercase tracking-[0.28em] text-white/60">
-      Preparing Residence Cutaway…
     </div>
   ),
 });
@@ -52,7 +44,7 @@ function dotColor(status: Availability) {
 export default function Home() {
   const [tab, setTab] = useState<AppTab>('residences');
   const [light, setLight] = useState<Light>('golden');
-  const [heading, setHeading] = useState(0);
+  const compassRef = useRef<SVGSVGElement | null>(null);
   const [focusKey, setFocusKey] = useState(0);
 
   // Floor panel & selection state
@@ -60,9 +52,10 @@ export default function Home() {
   const [selectedFloor, setSelectedFloor] = useState<number | null>(null);
   const [hoveredFloor, setHoveredFloor] = useState<number | null>(null);
 
-  // Active residence cutaway state
+  // Active in-building sliced floor & selected apartment state
   const [cutawayFloor, setCutawayFloor] = useState<number>(27);
-  const [unitKey, setUnitKey] = useState<UnitKey>('4bhk');
+  const [selectedFlatId, setSelectedFlatId] = useState<string | null>(null);
+  const [hoveredFlatId, setHoveredFlatId] = useState<string | null>(null);
 
   // Arrival stop state
   const [activeStopId, setActiveStopId] = useState<string>('entrance');
@@ -70,12 +63,16 @@ export default function Home() {
 
   // 180° Live Room modal state
   const [liveRoomState, setLiveRoomState] = useState<{
+    flat: FloorFlat;
     room: InteriorRoom;
     index: number;
     rooms: InteriorRoom[];
   } | null>(null);
 
   const [bookingOpen, setBookingOpen] = useState(false);
+
+  const isCutaway = tab === 'crown';
+  const isArrival = tab === 'arrival';
 
   const previewFloor = hoveredFloor ?? selectedFloor;
   const previewTier = useMemo(
@@ -86,35 +83,52 @@ export default function Home() {
     () => floorTierFor(cutawayFloor),
     [cutawayFloor],
   );
+  const activePlan = useMemo(
+    () => getTowerFloorPlan(cutawayFloor),
+    [cutawayFloor],
+  );
+  const activeFlat = useMemo(
+    () =>
+      selectedFlatId
+        ? activePlan.flats.find((f) => f.id === selectedFlatId) ?? null
+        : null,
+    [activePlan, selectedFlatId],
+  );
 
-  // Switch top segmented tabs (RESIDENCES / PENTHOUSE / ARRIVAL)
+  // Switch top segmented tabs (RESIDENCES / FLOOR PLAN / ARRIVAL)
   const handleSwitchTab = (next: AppTab) => {
     setTab(next);
     setLiveRoomState(null);
+    setHoveredFlatId(null);
     if (next === 'residences') {
       setSelectedFloor(null);
       setHoveredFloor(null);
+      setSelectedFlatId(null);
       setFocusKey((k) => k + 1);
     } else if (next === 'crown') {
-      const f = selectedFloor ?? 27;
+      const f = selectedFloor ?? cutawayFloor ?? 27;
       setCutawayFloor(f);
+      setSelectedFlatId(null);
       setExpandedTierId(floorTierFor(f).id);
-      setUnitKey(floorTierFor(f).featuredUnitKey);
+      setFocusKey((k) => k + 1);
     } else if (next === 'arrival') {
+      setSelectedFlatId(null);
       setActiveStopId('entrance');
       setFocusKey((k) => k + 1);
     }
   };
 
-  // Click a floor directly on the 3D tower OR enter via bottom-left preview card
-  const enterFloorCutaway = (floor: number) => {
+  // Enter full multi-apartment floor plan directly ON TOP OF Tower E
+  const enterFloorCutaway = useCallback((floor: number) => {
     const tier = floorTierFor(floor);
     setSelectedFloor(floor);
     setCutawayFloor(floor);
+    setSelectedFlatId(null);
+    setHoveredFlatId(null);
     setExpandedTierId(tier.id);
-    setUnitKey(tier.featuredUnitKey);
     setTab('crown');
-  };
+    setFocusKey((k) => k + 1);
+  }, []);
 
   // Click a floor inside the right panel
   const handleFloorRowClick = (floor: number) => {
@@ -122,7 +136,9 @@ export default function Home() {
     if (tab === 'crown') {
       setCutawayFloor(floor);
       setSelectedFloor(floor);
-      setUnitKey(tier.featuredUnitKey);
+      setSelectedFlatId(null);
+      setHoveredFlatId(null);
+      setFocusKey((k) => k + 1);
       return;
     }
     setSelectedFloor(floor);
@@ -130,66 +146,67 @@ export default function Home() {
     setFocusKey((k) => k + 1);
   };
 
-  // Render at most 6 rows per expanded tier + summary line (matching video frame_01/02)
+  const handleSelectFlat = useCallback((flat: FloorFlat) => {
+    setSelectedFlatId(flat.id);
+    setHoveredFlatId(null);
+    setFocusKey((k) => k + 1);
+  }, []);
+
+  const handlePickStop = useCallback((id: string) => {
+    setActiveStopId(id);
+    setFocusKey((k) => k + 1);
+  }, []);
+
+  const handleSelectRoom = useCallback(
+    (
+      flat: FloorFlat,
+      room: InteriorRoom,
+      index: number,
+      rooms: InteriorRoom[],
+    ) => {
+      setLiveRoomState({ flat, room, index, rooms });
+    },
+    [],
+  );
+
   const visibleFloorsForTier = (floors: number[]) => {
     if (floors.length <= 6) return { shown: floors, rest: 0 };
     return { shown: floors.slice(0, 6), rest: floors.length - 6 };
   };
 
-  const activeUnitInfo =
-    UNIT_CATALOG.find((u) => u.key === unitKey) ?? UNIT_CATALOG[0];
-
-  const isCutaway = tab === 'crown';
-  const isArrival = tab === 'arrival';
+  const bookingUnitKey: UnitKey = activeFlat?.unitKey ?? '4bhk-std';
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-[#11151d] select-none">
-      {/* 1. Primary 3D Tower & Arrival Scene (stays mounted & paused during cutaway for smooth transitions) */}
-      <div
-        className={`absolute inset-0 transition-opacity duration-500 ${
-          isCutaway ? 'pointer-events-none opacity-0' : 'opacity-100'
-        }`}
-      >
+      {/* Single unified persistent 3D WebGL world — Residences, Multi-Flat Floor Plan, In-Building Apartment Tour & Arrival */}
+      <div className="absolute inset-0">
         <Scene
           light={light}
-          active={!isCutaway}
+          active
+          sliceFloor={isCutaway ? cutawayFloor : null}
           selectedFloor={selectedFloor}
           hoveredFloor={hoveredFloor}
           onHoverFloor={setHoveredFloor}
           onSelectFloor={enterFloorCutaway}
+          selectedFlatId={isCutaway ? selectedFlatId : null}
+          hoveredFlatId={hoveredFlatId}
+          onHoverFlat={setHoveredFlatId}
+          onSelectFlat={handleSelectFlat}
+          onSelectRoom={handleSelectRoom}
           arrivalMode={isArrival}
           activeStopId={activeStopId}
-          onPickStop={(id) => {
-            setActiveStopId(id);
-            setFocusKey((k) => k + 1);
-          }}
+          onPickStop={handlePickStop}
           focusKey={focusKey}
-          onHeadingChange={!isCutaway ? setHeading : undefined}
+          compassRef={compassRef}
         />
       </div>
 
-      {/* 2. Full-Screen Isometric 3D Dollhouse Cutaway (frames 03, 07, 09) */}
-      {isCutaway && (
-        <div className="absolute inset-0 animate-fade-up">
-          <CutawayScene
-            unitKey={unitKey}
-            floor={cutawayFloor}
-            light={light}
-            onSelectRoom={(room, index, rooms) =>
-              setLiveRoomState({ room, index, rooms })
-            }
-            onHeadingChange={setHeading}
-          />
-        </div>
-      )}
-
       {/* Subtle top & bottom atmospheric readability scrims */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-black/50 via-black/18 to-transparent" />
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-black/70 via-black/28 to-transparent" />
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-black/72 via-black/28 to-transparent" />
 
-      {/* 3. Persistent Minimal Top Navigation Bar (exact video layout!) */}
+      {/* Persistent Minimal Top Navigation Bar */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between px-5 pt-5 md:px-7 md:pt-6">
-        {/* Left: Wordmark + subtle subline + rotating compass pill */}
         <div className="pointer-events-auto flex flex-col gap-3">
           <button
             onClick={() => handleSwitchTab('residences')}
@@ -203,7 +220,6 @@ export default function Home() {
             </p>
           </button>
 
-          {/* Rotating North Compass Badge (frame_00!) */}
           <button
             onClick={() => setFocusKey((k) => k + 1)}
             title="Reset camera orientation"
@@ -211,16 +227,15 @@ export default function Home() {
             className="hud-glass-soft flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white/85 transition hover:border-white/40 hover:text-white"
           >
             <svg
+              ref={compassRef}
               viewBox="0 0 24 24"
-              className="h-3.5 w-3.5 transition-transform duration-150"
-              style={{ transform: `rotate(${-heading}deg)` }}
+              className="h-3.5 w-3.5 will-change-transform"
             >
               <polygon points="12,3 17,19 12,15.5 7,19" fill="currentColor" />
             </svg>
           </button>
         </div>
 
-        {/* Center: Segmented Frosted Pill Tabs (RESIDENCES / PENTHOUSE / ARRIVAL) */}
         <nav
           aria-label="Experience mode"
           className="hud-glass pointer-events-auto hidden items-center gap-1 rounded-full p-1 sm:flex"
@@ -228,7 +243,7 @@ export default function Home() {
           {(
             [
               { id: 'residences', label: 'Residences' },
-              { id: 'crown', label: 'Penthouse' },
+              { id: 'crown', label: 'Floor plan' },
               { id: 'arrival', label: 'Arrival' },
             ] as const
           ).map((item) => {
@@ -237,7 +252,7 @@ export default function Home() {
               <button
                 key={item.id}
                 onClick={() => handleSwitchTab(item.id)}
-                className={`cursor-pointer rounded-full px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-all duration-200 ${
+                className={`cursor-pointer whitespace-nowrap rounded-full px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] transition-all duration-200 ${
                   active
                     ? 'bg-white text-[#11151d] shadow-md'
                     : 'text-white/75 hover:bg-white/10 hover:text-white'
@@ -249,7 +264,6 @@ export default function Home() {
           })}
         </nav>
 
-        {/* Right: Compact lighting switcher + solid white Book a Viewing pill */}
         <div className="pointer-events-auto flex items-center gap-2.5">
           <div
             className="hud-glass-soft hidden items-center gap-1.5 rounded-full px-2.5 py-2 md:flex"
@@ -290,7 +304,7 @@ export default function Home() {
           {(
             [
               { id: 'residences', label: 'Residences' },
-              { id: 'crown', label: 'Penthouse' },
+              { id: 'crown', label: 'Floor plan' },
               { id: 'arrival', label: 'Arrival' },
             ] as const
           ).map((item) => (
@@ -307,9 +321,9 @@ export default function Home() {
         </div>
       </div>
 
-      {/* 4. Right Floating "CHOOSE A FLOOR" Frosted Accordion Panel (frames 00, 01, 02, 03, 07) */}
+      {/* Right Floating "CHOOSE A FLOOR" Accordion Panel */}
       {!isArrival && (
-        <aside className="hud-glass pointer-events-auto fixed right-5 top-24 z-30 hidden w-[264px] max-h-[calc(100vh-140px)] flex-col overflow-hidden rounded-2xl md:flex md:right-7 md:top-24">
+        <aside className="hud-glass pointer-events-auto fixed right-5 top-24 z-30 hidden w-[268px] max-h-[calc(100vh-140px)] flex-col overflow-hidden rounded-2xl md:flex md:right-7 md:top-24">
           <div className="border-b border-white/10 px-4 py-3">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-white/55">
               Choose a floor
@@ -326,9 +340,7 @@ export default function Home() {
               return (
                 <div key={tier.id} className="flex flex-col">
                   <button
-                    onClick={() =>
-                      setExpandedTierId(isOpen ? null : tier.id)
-                    }
+                    onClick={() => setExpandedTierId(isOpen ? null : tier.id)}
                     className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-all duration-150 ${
                       isOpen
                         ? 'bg-white text-[#11151d] shadow-md'
@@ -369,7 +381,7 @@ export default function Home() {
                             }`}
                           >
                             <div className="flex min-w-0 items-baseline gap-2">
-                              <span className="text-[11.5px] font-semibold tabular-nums shrink-0">
+                              <span className="shrink-0 text-[11.5px] font-semibold tabular-nums">
                                 Floor {f}
                               </span>
                               <span
@@ -409,17 +421,14 @@ export default function Home() {
         </aside>
       )}
 
-      {/* 5. Bottom-Left Hover / Selection Preview Card in RESIDENCES Mode (exact match to frame_02!) */}
+      {/* Bottom-Left Hover / Selection Preview Card in RESIDENCES Mode (now shows ALL apartments on that floor!) */}
       {tab === 'residences' && previewFloor !== null && previewTier && (
         <button
           onClick={() => enterFloorCutaway(previewFloor)}
-          className="animate-fade-up hud-glass pointer-events-auto fixed bottom-6 left-5 z-30 flex w-60 cursor-pointer flex-col overflow-hidden rounded-2xl text-left transition hover:border-white/35 md:left-7 md:bottom-7"
+          className="animate-fade-up hud-glass pointer-events-auto fixed bottom-6 left-5 z-30 flex w-64 cursor-pointer flex-col overflow-hidden rounded-2xl text-left transition hover:border-white/35 md:left-7 md:bottom-7"
         >
-          <div className="relative h-32 w-full overflow-hidden border-b border-white/10 bg-[#1a1f28]">
-            <MiniPlanThumb
-              unitKey={previewTier.featuredUnitKey}
-              className="h-full w-full p-1.5"
-            />
+          <div className="relative h-36 w-full overflow-hidden border-b border-white/10 bg-[#171b22]">
+            <TowerFloorPlanThumb floor={previewFloor} className="h-full w-full p-1" />
           </div>
           <div className="p-3.5">
             <p className="text-[13px] font-medium text-white">
@@ -429,8 +438,10 @@ export default function Home() {
               {floorDetailLine(previewFloor)}
             </p>
             <p className="mt-2.5 flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.18em] text-white/82">
-              <span className={`h-1.5 w-1.5 rounded-full ${dotColor(floorStatus(previewFloor))}`} />
-              {floorStatus(previewFloor).toUpperCase()} · CLICK TO ENTER
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${dotColor(floorStatus(previewFloor))}`}
+              />
+              {getTowerFloorPlan(previewFloor).flats.length} APARTMENTS · CLICK TO OPEN
             </p>
           </div>
         </button>
@@ -444,43 +455,78 @@ export default function Home() {
         </div>
       )}
 
-      {/* 6. Bottom-Left Minimal Unit Switcher in PENTHOUSE / Cutaway Mode */}
+      {/* Bottom-Left Multi-Apartment Floor Selector / In-Building Apartment Tour Controls */}
       {isCutaway && (
-        <div className="pointer-events-auto fixed bottom-6 left-5 z-30 flex flex-col gap-2 md:left-7 md:bottom-7">
-          <div className="rounded-2xl border border-white/10 bg-black/40 px-4 py-2.5 backdrop-blur-md">
+        <div className="pointer-events-auto fixed bottom-6 left-5 z-30 flex max-w-[calc(100vw-2.5rem)] flex-col gap-2 md:left-7 md:bottom-7">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                if (activeFlat) {
+                  setSelectedFlatId(null);
+                  setFocusKey((k) => k + 1);
+                } else {
+                  handleSwitchTab('residences');
+                }
+              }}
+              className="hud-glass flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-[#11151d]"
+            >
+              <ArrowLeft className="h-3 w-3" />
+              {activeFlat ? `All flats · Floor ${cutawayFloor}` : 'Full tower'}
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-white/12 bg-black/45 px-4 py-2.5 backdrop-blur-md">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.22em] text-[#f0cf8e]">
-              {activeTierForCutaway.name} · Floor {cutawayFloor}
+              {activeFlat
+                ? `Floor ${cutawayFloor} · ${activeFlat.wing}`
+                : activePlan.planTitle}
             </p>
-            <h2 className="mt-0.5 text-xl font-medium tracking-tight text-white md:text-2xl">
-              {activeUnitInfo.label}{' '}
-              <span className="text-sm font-normal text-white/75">
-                · {activeUnitInfo.rera} RERA
-              </span>
+            <h2 className="mt-0.5 text-lg font-medium tracking-tight text-white md:text-xl">
+              {activeFlat ? (
+                <>
+                  Flat {activeFlat.id} · {activeFlat.label}{' '}
+                  <span className="text-sm font-normal text-white/75">
+                    · {activeFlat.rera} RERA
+                  </span>
+                </>
+              ) : (
+                activePlan.subtitle
+              )}
             </h2>
           </div>
 
+          {/* All flats on this exact floor (2 / 3 / 4 units matching official PDF pp. 33–36!) */}
           <div className="hud-glass flex w-fit flex-wrap items-center gap-1 rounded-full p-1">
-            {UNIT_CATALOG.map((u) => (
-              <button
-                key={u.key}
-                onClick={() => setUnitKey(u.key)}
-                className={`cursor-pointer rounded-full px-3.5 py-1.5 text-[10.5px] font-semibold tracking-wide transition ${
-                  unitKey === u.key
-                    ? 'bg-white text-[#11151d]'
-                    : 'text-white/75 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                {u.shortLabel}
-              </button>
-            ))}
+            {activePlan.flats.map((flat) => {
+              const isSel = selectedFlatId === flat.id;
+              return (
+                <button
+                  key={flat.id}
+                  onMouseEnter={() => setHoveredFlatId(flat.id)}
+                  onMouseLeave={() => setHoveredFlatId(null)}
+                  onClick={() => handleSelectFlat(flat)}
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[10.5px] font-semibold tracking-wide transition ${
+                    isSel
+                      ? 'bg-white text-[#11151d]'
+                      : 'text-white/80 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${dotColor(flat.status)}`} />
+                  {flat.id} · {flat.label}
+                </button>
+              );
+            })}
           </div>
+
           <p className="text-[10px] uppercase tracking-[0.18em] text-white/75 drop-shadow">
-            Click numbered pins (01–06) for live 180° room view
+            {activeFlat
+              ? 'Click numbered room pins (01–06) for live 180° view inside Tower E'
+              : 'Click any apartment on the building to zoom in & tour its rooms'}
           </p>
         </div>
       )}
 
-      {/* 7. Bottom Arrival Experience Dock (exact match to reference frame_13!) */}
+      {/* Bottom Arrival Experience Dock */}
       {isArrival && (
         <section className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 px-5 pb-6 md:px-7 md:pb-7">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -541,17 +587,16 @@ export default function Home() {
         </section>
       )}
 
-      {/* Quiet bottom-right developer mark matching reference frame_00 */}
       <div className="pointer-events-none fixed bottom-6 right-5 z-20 hidden text-[9.5px] font-medium uppercase tracking-[0.2em] text-white/42 md:block md:right-7 md:bottom-7">
         Krisala × Hiranandani · North Hinjawadi
       </div>
 
-      {/* 8. Live 180° Panoramic Room View Modal (frames 04, 05, 08, 10) */}
+      {/* Live 180° Panoramic Room View Modal */}
       {liveRoomState && (
         <RoomLiveModal
-          unitKey={unitKey}
-          unitLabel={activeUnitInfo.label}
-          unitRera={activeUnitInfo.rera}
+          unitKey={liveRoomState.flat.unitKey}
+          unitLabel={`Flat ${liveRoomState.flat.id} · ${liveRoomState.flat.label}`}
+          unitRera={liveRoomState.flat.rera}
           floor={cutawayFloor}
           tierName={activeTierForCutaway.name}
           room={liveRoomState.room}
@@ -562,6 +607,7 @@ export default function Home() {
             const idx = liveRoomState.rooms.findIndex((r) => r.id === nextId);
             if (idx !== -1) {
               setLiveRoomState({
+                flat: liveRoomState.flat,
                 room: liveRoomState.rooms[idx],
                 index: idx + 1,
                 rooms: liveRoomState.rooms,
@@ -576,7 +622,7 @@ export default function Home() {
         />
       )}
 
-      {/* 9. Official PDF Township Docket Drawer (connectivity, specs & 50+ amenities) */}
+      {/* Official PDF Township Docket Drawer */}
       {showDocket && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm"
@@ -704,11 +750,11 @@ export default function Home() {
         </div>
       )}
 
-      {/* 10. Booking Modal */}
+      {/* Booking Modal */}
       {bookingOpen && (
         <BookingModal
           initialFloor={isCutaway ? cutawayFloor : selectedFloor ?? 27}
-          initialUnitKey={unitKey}
+          initialUnitKey={bookingUnitKey}
           onClose={() => setBookingOpen(false)}
         />
       )}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useEffect } from 'react';
+import { memo, useMemo, useRef, useEffect } from 'react';
 import * as THREE from 'three';
 import { REFUGE_FLOORS, TOTAL_FLOORS } from '@/data/project';
 import type { Light } from '@/data/units';
@@ -24,6 +24,8 @@ export interface TowerProps {
   onHoverFloor: (floor: number | null) => void;
   onSelectFloor: (floor: number) => void;
   arrivalMode?: boolean;
+  /** When set, slices Tower E cleanly below this floor so the real multi-flat cutaway sits right on top of the building */
+  sliceFloor?: number | null;
 }
 
 function hash(n: number): number {
@@ -468,13 +470,14 @@ function CompanionTower({
   );
 }
 
-export default function Tower({
+const Tower = memo(function Tower({
   light,
   selectedFloor,
   hoveredFloor,
   onHoverFloor,
   onSelectFloor,
   arrivalMode = false,
+  sliceFloor = null,
 }: TowerProps) {
   const isNight = light === 'night';
   const isGolden = light === 'golden';
@@ -482,7 +485,9 @@ export default function Tower({
   const stoneTrim = isNight ? '#695f53' : isGolden ? '#c6b193' : '#cbbca6';
   const stoneDeep = isNight ? '#4f4840' : '#a9977f';
   const glow = isNight ? 1.0 : isGolden ? 0.55 : 0.12;
-  const totalResH = TOTAL_FLOORS * FLOOR_H;
+  const isSliced = sliceFloor !== null;
+  const visibleFloors = isSliced ? Math.max(0, sliceFloor - 1) : TOTAL_FLOORS;
+  const totalResH = visibleFloors * FLOOR_H;
 
   const activeHighlight = hoveredFloor ?? selectedFloor;
 
@@ -615,106 +620,115 @@ export default function Tower({
         </mesh>
       </group>
 
-      {/* Main 27-Floor Tower E Shaft */}
+      {/* Main Tower E Shaft (slices cleanly below `sliceFloor` during floor plan & apartment tours!) */}
       <group position={[0, 0, 0]}>
-        {/* Solid sculpted main shaft matching exact wing outer bounds so NO windows get hidden */}
-        <mesh position={[0, PODIUM_H + totalResH / 2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[WING_HALF_W * 2, totalResH, WING_HALF_D * 2]} />
-          <meshStandardMaterial color={stone} roughness={0.78} />
-        </mesh>
-
-        {/* Classical vertical pilasters framing bays on Front & Sides */}
-        {[-5.55, -3.55, -1.65, 1.65, 3.55, 5.55].map((px, i) => (
-          <mesh
-            key={`fp-${i}`}
-            position={[px, PODIUM_H + totalResH / 2, WING_HALF_D + 0.16]}
-            castShadow
-          >
-            <boxGeometry args={[0.32, totalResH + 0.35, 0.32]} />
-            <meshStandardMaterial color={stoneTrim} roughness={0.7} />
-          </mesh>
-        ))}
-        {[-2.2, 0, 2.2].flatMap((pz, i) =>
-          [-WING_HALF_W - 0.14, WING_HALF_W + 0.14].map((sx, j) => (
-            <mesh
-              key={`sp-${i}-${j}`}
-              position={[sx, PODIUM_H + totalResH / 2, pz]}
-              castShadow
-            >
-              <boxGeometry args={[0.28, totalResH + 0.35, 0.3]} />
-              <meshStandardMaterial color={stoneTrim} roughness={0.72} />
+        {visibleFloors > 0 && (
+          <>
+            {/* Solid sculpted main shaft matching exact wing outer bounds so NO windows get hidden */}
+            <mesh position={[0, PODIUM_H + totalResH / 2, 0]} castShadow receiveShadow>
+              <boxGeometry args={[WING_HALF_W * 2, totalResH, WING_HALF_D * 2]} />
+              <meshStandardMaterial color={stone} roughness={0.78} />
             </mesh>
-          )),
+
+            {/* Classical vertical pilasters framing bays on Front & Sides */}
+            {[-5.55, -3.55, -1.65, 1.65, 3.55, 5.55].map((px, i) => (
+              <mesh
+                key={`fp-${i}`}
+                position={[px, PODIUM_H + totalResH / 2, WING_HALF_D + 0.16]}
+                castShadow
+              >
+                <boxGeometry args={[0.32, totalResH + 0.1, 0.32]} />
+                <meshStandardMaterial color={stoneTrim} roughness={0.7} />
+              </mesh>
+            ))}
+            {[-2.2, 0, 2.2].flatMap((pz, i) =>
+              [-WING_HALF_W - 0.14, WING_HALF_W + 0.14].map((sx, j) => (
+                <mesh
+                  key={`sp-${i}-${j}`}
+                  position={[sx, PODIUM_H + totalResH / 2, pz]}
+                  castShadow
+                >
+                  <boxGeometry args={[0.28, totalResH + 0.1, 0.3]} />
+                  <meshStandardMaterial color={stoneTrim} roughness={0.72} />
+                </mesh>
+              )),
+            )}
+
+            {/* Instanced warm-lit recessed windows cleanly visible on ALL 4 faces */}
+            <TowerWindows
+              halfW={WING_HALF_W}
+              halfD={WING_HALF_D}
+              floors={visibleFloors}
+              floorH={FLOOR_H}
+              baseY={PODIUM_H}
+              glowBoost={glow}
+              seed={7}
+            />
+
+            {/* Horizontal classical slab cornices on refuge, crown & every 3rd floor */}
+            {Array.from({ length: visibleFloors }, (_, idx) => {
+              const fl = idx + 1;
+              const isRefuge = REFUGE_FLOORS.has(fl);
+              const isCrownBand = fl === 24 || fl === 27;
+              const yTop = PODIUM_H + fl * FLOOR_H;
+              if (!isRefuge && !isCrownBand && fl % 3 !== 0) return null;
+              return (
+                <mesh key={fl} position={[0, yTop, 0]} castShadow>
+                  <boxGeometry
+                    args={[
+                      WING_HALF_W * 2 + (isCrownBand ? 0.65 : isRefuge ? 0.5 : 0.28),
+                      isCrownBand ? 0.22 : isRefuge ? 0.18 : 0.09,
+                      WING_HALF_D * 2 + (isCrownBand ? 0.68 : isRefuge ? 0.54 : 0.32),
+                    ]}
+                  />
+                  <meshStandardMaterial
+                    color={isCrownBand ? stone : stoneDeep}
+                    emissive={isCrownBand ? '#ffd38a' : '#000000'}
+                    emissiveIntensity={isCrownBand ? glow * 0.38 : 0}
+                    roughness={0.68}
+                  />
+                </mesh>
+              );
+            })}
+          </>
         )}
 
-        {/* Instanced warm-lit recessed windows cleanly visible on ALL 4 faces */}
-        <TowerWindows
-          halfW={WING_HALF_W}
-          halfD={WING_HALF_D}
-          floors={TOTAL_FLOORS}
-          floorH={FLOOR_H}
-          baseY={PODIUM_H}
-          glowBoost={glow}
-          seed={7}
-        />
-
-        {/* Horizontal classical slab cornices on refuge, crown & every 3rd floor */}
-        {Array.from({ length: TOTAL_FLOORS }, (_, idx) => {
-          const fl = idx + 1;
-          const isRefuge = REFUGE_FLOORS.has(fl);
-          const isCrownBand = fl === 24 || fl === 27;
-          const yTop = PODIUM_H + fl * FLOOR_H;
-          if (!isRefuge && !isCrownBand && fl % 3 !== 0) return null;
-          return (
-            <mesh key={fl} position={[0, yTop, 0]} castShadow>
-              <boxGeometry
-                args={[
-                  WING_HALF_W * 2 + (isCrownBand ? 0.65 : isRefuge ? 0.5 : 0.28),
-                  isCrownBand ? 0.22 : isRefuge ? 0.18 : 0.09,
-                  WING_HALF_D * 2 + (isCrownBand ? 0.68 : isRefuge ? 0.54 : 0.32),
-                ]}
-              />
+        {/* Crown parapet & twin circular colonnaded rotundas (shown when tower is NOT sliced!) */}
+        {!isSliced && (
+          <>
+            <mesh position={[0, PODIUM_H + totalResH + 0.38, 0]} castShadow>
+              <boxGeometry args={[WING_HALF_W * 2 + 0.78, 0.58, WING_HALF_D * 2 + 0.82]} />
               <meshStandardMaterial
-                color={isCrownBand ? stone : stoneDeep}
-                emissive={isCrownBand ? '#ffd38a' : '#000000'}
-                emissiveIntensity={isCrownBand ? glow * 0.38 : 0}
-                roughness={0.68}
+                color={stoneTrim}
+                emissive="#ffca7a"
+                emissiveIntensity={glow * 0.28}
+                roughness={0.65}
               />
             </mesh>
-          );
-        })}
 
-        {/* Classical arched crown parapet */}
-        <mesh position={[0, PODIUM_H + totalResH + 0.38, 0]} castShadow>
-          <boxGeometry args={[WING_HALF_W * 2 + 0.78, 0.58, WING_HALF_D * 2 + 0.82]} />
-          <meshStandardMaterial
-            color={stoneTrim}
-            emissive="#ffca7a"
-            emissiveIntensity={glow * 0.28}
-            roughness={0.65}
-          />
-        </mesh>
+            {/* Twin Iconic Colosseum Circular Colonnaded Rotunda Crowns (PDF p. 14 & 16) */}
+            <RotundaCrown
+              x={-3.55}
+              y={PODIUM_H + totalResH + 0.62}
+              z={0.05}
+              stoneColor={stone}
+              stoneTrim={stoneTrim}
+              glow={glow}
+            />
+            <RotundaCrown
+              x={3.55}
+              y={PODIUM_H + totalResH + 0.62}
+              z={0.05}
+              stoneColor={stone}
+              stoneTrim={stoneTrim}
+              glow={glow}
+            />
+          </>
+        )}
 
-        {/* Twin Iconic Colosseum Circular Colonnaded Rotunda Crowns (PDF p. 14 & 16) */}
-        <RotundaCrown
-          x={-3.55}
-          y={PODIUM_H + totalResH + 0.62}
-          z={0.05}
-          stoneColor={stone}
-          stoneTrim={stoneTrim}
-          glow={glow}
-        />
-        <RotundaCrown
-          x={3.55}
-          y={PODIUM_H + totalResH + 0.62}
-          z={0.05}
-          stoneColor={stone}
-          stoneTrim={stoneTrim}
-          glow={glow}
-        />
-
-        {/* Interactive per-floor hitboxes */}
+        {/* Interactive per-floor hitboxes (active in Residences tower overview only) */}
         {!arrivalMode &&
+          !isSliced &&
           Array.from({ length: TOTAL_FLOORS }, (_, idx) => {
             const fl = idx + 1;
             const cy = floorCenterY(fl);
@@ -744,7 +758,7 @@ export default function Tower({
             );
           })}
 
-        {!arrivalMode && activeHighlight !== null && (
+        {!arrivalMode && !isSliced && activeHighlight !== null && (
           <FloorOutlineBand
             y={floorCenterY(activeHighlight)}
             width={WING_HALF_W * 2 + 0.2}
@@ -780,4 +794,6 @@ export default function Tower({
       )}
     </group>
   );
-}
+});
+
+export default Tower;

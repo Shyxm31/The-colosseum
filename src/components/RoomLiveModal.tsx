@@ -311,7 +311,12 @@ export default function RoomLiveModal({
                 />
               </Environment>
               <LightCtx.Provider value={P.lamps}>
-                <Shell layout={layout} mode={lighting} ceilingVisible />
+                <Shell
+                  layout={layout}
+                  mode={lighting}
+                  ceilingVisible
+                  showRoomLights={false}
+                />
                 {layout.zones.map((z, i) => (
                   <ZoneView key={i} z={z} />
                 ))}

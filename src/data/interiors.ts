@@ -10,7 +10,7 @@
  *  - FloorPlanSVG (proportional 2D architectural floor plan)
  */
 export type LightingMode = 'day' | 'golden' | 'night';
-export type UnitKey = '2bhk' | '3bhk-s' | '3bhk-l-t4' | '4bhk';
+export type UnitKey = '2bhk' | '3bhk-s' | '3bhk-l-t3' | '3bhk-l-t4' | '4bhk-std' | '4bhk';
 export type RoomKind =
   | 'living'
   | 'dining'
@@ -608,9 +608,163 @@ const threeBhkLT4: InteriorLayout = {
   ).concat([Z('balcony', 5.68, 0.12, 3.18, 1.28, 'n')]),
 };
 
+/* ============================================================================
+ * 5. 4 BHK (Standard) — RERA Carpet Area : 1603 Sq.ft. (PDF p. 51)
+ *    Used on Tower E Typical, 16–17, Refuge, Sky & Crown floors (X01 / X02).
+ * ============================================================================ */
+const fourBhkStd: InteriorLayout = {
+  key: '4bhk-std',
+  name: '4 BHK',
+  subtitle: 'Tower E · Standard Residence',
+  sqft: 1603,
+  reraCarpet: '1603 Sq.ft.',
+  entrySide: 'e',
+  w: 14.0,
+  d: 13.75,
+  rooms: fourBhkGarden.rooms.filter(
+    (r) => r.id !== 'landscape' && r.id !== 'landscape_e',
+  ),
+  openings: fourBhkGarden.openings.map((o) =>
+    o.axis === 'x' && Math.abs(o.pos - 1.52) < 0.01 && o.from >= 9.2
+      ? { ...o, kind: 'window' as const }
+      : o,
+  ),
+  zones: fourBhkGarden.zones.filter((z) => z.set !== 'garden'),
+};
+
+/* ============================================================================
+ * 6. 3 BHK L T3 — RERA Carpet Area : 1331 Sq.ft. (PDF p. 49)
+ *    Used on Tower E Typical, 16–17 & Refuge floors (X03 / X04 South Wings).
+ * ============================================================================ */
+const threeBhkLT3: InteriorLayout = {
+  key: '3bhk-l-t3',
+  name: '3 BHK L T3',
+  subtitle: 'Tower E · South Wing Residence',
+  sqft: 1331,
+  reraCarpet: '1331 Sq.ft.',
+  entrySide: 's',
+  w: 12.15,
+  d: 11.95,
+  rooms: [
+    R('balcony_nw', 'Balcony', 'balcony', 0.0, 2.25, 2.6, 1.52, {
+      dim: '8\'6" × 5\'0"',
+      railSides: ['n', 'w'],
+    }),
+    R('odu_nw', 'ODU', 'odu', 2.6, 2.25, 1.05, 1.52, { nav: false }),
+    R('living', 'Living Area', 'living', 0.0, 3.77, 3.65, 5.55, {
+      dim: '12\'0" × 23\'0"',
+    }),
+    R('foyer', 'Foyer', 'foyer', 0.0, 9.32, 1.4, 2.58, {
+      dim: '4\'7" × 8\'5"',
+      nav: false,
+    }),
+    R('dining', 'Dining Area', 'dining', 3.65, 6.2, 2.15, 3.25, {
+      dim: '6\'10" × 11\'10"',
+    }),
+    R('puja', 'Pooja Niche', 'puja', 3.65, 5.55, 2.35, 0.65, {
+      dim: '7\'9" × 1\'8"',
+    }),
+    R('kitchen', 'Kitchen', 'kitchen', 1.4, 9.45, 3.05, 2.45, {
+      dim: '10\'0" × 8\'0"',
+    }),
+    R('dryyard', 'Dry Yard', 'utility', 4.45, 9.45, 0.92, 2.45, {
+      dim: '3\'0" × 8\'0"',
+    }),
+    R('bedroom_2', 'Bedroom 2', 'bedroom', 3.65, 1.9, 3.35, 3.65, {
+      dim: '11\'0" × 12\'0"',
+    }),
+    R('toilet_common', 'Toilet', 'bath', 5.8, 7.2, 1.52, 2.25, {
+      dim: '5\'0" × 6\'7"',
+    }),
+    R('balcony_m', 'Master Balcony', 'balcony', 7.0, 0.0, 3.2, 0.92, {
+      dim: '10\'6" × 3\'0"',
+      railSides: ['n', 'w'],
+    }),
+    R('odu_m', 'ODU', 'odu', 10.2, 0.0, 1.07, 0.92, { nav: false }),
+    R('master', 'M. Bedroom', 'bedroom', 7.0, 0.92, 4.27, 3.35, {
+      dim: '14\'0" × 11\'0"',
+    }),
+    R('dresser_m', 'Dresser', 'dresser', 7.0, 4.27, 1.82, 2.47, {
+      dim: '5\'4" × 8\'1"',
+      nav: false,
+    }),
+    R('toilet_m', 'Master Toilet', 'bath', 8.82, 4.27, 2.45, 2.47, {
+      dim: '5\'0" × 8\'0"',
+    }),
+    R('toilet_3', 'Toilet 3', 'bath', 8.82, 6.74, 2.45, 1.52, {
+      dim: '8\'0" × 5\'0"',
+    }),
+    R('bedroom_3', 'Bedroom 3', 'bedroom', 7.32, 8.26, 3.98, 3.35, {
+      dim: '13\'0" × 11\'0"',
+    }),
+    R('odu_e', 'ODU', 'odu', 11.3, 4.27, 0.85, 2.47, { nav: false }),
+  ],
+  openings: [
+    // Main entry door from corridor (North/West/South foyer)
+    O('main', 'x', 11.9, 0.25, 1.15),
+    O('open', 'x', 9.32, 0.15, 1.25),
+    // Living <-> Balcony NW
+    O('slide', 'x', 3.77, 0.35, 2.25, true),
+    // Living <-> Dining
+    O('open', 'z', 3.65, 6.35, 9.1),
+    // Dining <-> Puja
+    O('open', 'x', 6.2, 3.9, 5.65),
+    // Dining <-> Kitchen
+    O('open', 'x', 9.45, 3.65, 4.45),
+    // Kitchen <-> Dry Yard
+    O('door', 'z', 4.45, 10.1, 10.85),
+    // Bedroom 2 door from Dining/Hall
+    O('door', 'x', 5.55, 6.1, 6.9),
+    // Common Toilet door
+    O('door', 'z', 5.8, 7.65, 8.4),
+    // Master Bedroom door + balcony slide + dresser + toilet
+    O('door', 'z', 7.0, 3.15, 4.0),
+    O('slide', 'x', 0.92, 7.4, 9.65, true),
+    O('open', 'x', 4.27, 7.35, 8.45),
+    O('door', 'z', 8.82, 5.05, 5.8),
+    // Bedroom 3 door + attached toilet
+    O('door', 'z', 7.32, 8.85, 9.65),
+    O('door', 'x', 8.26, 9.15, 9.95),
+    // Exterior windows
+    O('window', 'z', 0.0, 4.6, 8.1, true),
+    O('window', 'x', 1.9, 4.2, 6.45, true),
+    O('window', 'x', 11.61, 8.15, 10.45, true),
+  ],
+  zones: [
+    Z('balcony', 0.15, 2.38, 2.3, 1.24, 'n'),
+    Z('living', 0.18, 4.2, 3.25, 4.7, 'w', { ell: true, armchairs: 2 }),
+    Z('dining', 3.82, 6.65, 1.85, 2.45, 'e', { seats: 6 }),
+    Z('puja', 3.8, 5.6, 2.05, 0.55, 'n'),
+    Z('kitchen', 1.55, 9.62, 2.75, 0.6, 'n', {
+      slots: [S('fridge', 0.8), S('prep', 0.95), S('cab', 1.0)],
+    }),
+    Z('kitchen', 1.55, 11.18, 2.75, 0.58, 's', {
+      slots: [S('hob', 0.9), S('prep', 0.95), S('sink', 0.9)],
+    }),
+    Z('utility', 4.55, 9.8, 0.72, 1.85, 'e'),
+    Z('bed', 3.82, 2.25, 2.1, 2.35, 'w'),
+    Z('wardrobe', 4.15, 4.9, 1.95, 0.55, 's'),
+    Z('desk', 6.25, 2.1, 0.6, 1.2, 'e'),
+    Z('bath', 5.9, 7.35, 1.32, 1.95, 'e'),
+    Z('balcony', 7.15, 0.12, 2.85, 0.72, 'n'),
+    Z('bed', 8.5, 1.2, 2.55, 2.15, 'e', { king: true }),
+    Z('desk', 7.25, 1.15, 1.1, 0.55, 'n'),
+    Z('wardrobe', 7.12, 4.55, 0.55, 1.95, 'w'),
+    Z('bath', 8.95, 4.4, 2.15, 2.18, 'e'),
+    Z('bath', 8.95, 6.86, 2.15, 1.26, 'e'),
+    Z('bed', 8.55, 8.75, 2.5, 2.25, 's'),
+    Z('wardrobe', 7.45, 8.55, 0.55, 2.2, 'w'),
+    Z('odu', 2.7, 2.4, 0.85, 1.2, 'n'),
+    Z('odu', 10.3, 0.12, 0.85, 0.68, 'n'),
+    Z('odu', 11.4, 4.45, 0.65, 2.1, 'e'),
+  ],
+};
+
 export const INTERIORS: Record<UnitKey, InteriorLayout> = {
   '2bhk': twoBhkSGarden,
   '3bhk-s': threeBhkSGarden,
+  '3bhk-l-t3': threeBhkLT3,
   '3bhk-l-t4': threeBhkLT4,
+  '4bhk-std': fourBhkStd,
   '4bhk': fourBhkGarden,
 };

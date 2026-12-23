@@ -20,7 +20,7 @@ const T = 0.12; // wall thickness
 /* ---------------------------------------------------------------- procedural textures (client only) */
 function canvasTex(
   draw: (g: CanvasRenderingContext2D, s: number) => void,
-  size = 512,
+  size = 256,
 ): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
@@ -334,14 +334,32 @@ function Railing({ room }: { room: InteriorRoom }) {
   );
 }
 
+/* ---------------------------------------------------------------- cached procedural textures (client only) */
+let _cachedFloorTex: {
+  marble: THREE.CanvasTexture | null;
+  deck: THREE.CanvasTexture | null;
+  grass: THREE.CanvasTexture | null;
+  kTile: THREE.CanvasTexture | null;
+  bTile: THREE.CanvasTexture | null;
+} | null = null;
+
+function getSharedFloorTextures() {
+  if (!_cachedFloorTex) {
+    _cachedFloorTex = {
+      marble: marbleTex(),
+      deck: deckTex(),
+      grass: grassTex(),
+      kTile: tileTex('#dcdad4', 'rgba(120,116,108,0.55)'),
+      bTile: tileTex('#b9b6b0', 'rgba(72,70,66,0.55)'),
+    };
+  }
+  return _cachedFloorTex;
+}
+
 /* ---------------------------------------------------------------- floors */
 function Floors({ layout }: { layout: InteriorLayout }) {
   const mats = useMemo(() => {
-    const marble = marbleTex();
-    const deck = deckTex();
-    const grass = grassTex();
-    const kTile = tileTex('#dcdad4', 'rgba(120,116,108,0.55)');
-    const bTile = tileTex('#b9b6b0', 'rgba(72,70,66,0.55)');
+    const { marble, deck, grass, kTile, bTile } = getSharedFloorTextures();
     const make = (
       t: THREE.CanvasTexture | null,
       w: number,
@@ -428,7 +446,15 @@ function CeilingLights({ room }: { room: InteriorRoom }) {
   );
 }
 
-function Ceilings({ layout, visible }: { layout: InteriorLayout; visible: boolean }) {
+function Ceilings({
+  layout,
+  visible,
+  enablePointLights = true,
+}: {
+  layout: InteriorLayout;
+  visible: boolean;
+  enablePointLights?: boolean;
+}) {
   const lv = useContext(LightCtx);
   return (
     <group>
@@ -445,12 +471,14 @@ function Ceilings({ layout, visible }: { layout: InteriorLayout; visible: boolea
               />
               <CeilingLights room={r} />
             </group>
-            <pointLight
-              position={[r.x + r.w / 2, CEIL - 0.45, r.z + r.d / 2]}
-              color="#ffcf94"
-              intensity={lv * (6 + r.w * r.d * 0.9)}
-              decay={2}
-            />
+            {enablePointLights && lv > 0.05 && (
+              <pointLight
+                position={[r.x + r.w / 2, CEIL - 0.45, r.z + r.d / 2]}
+                color="#ffcf94"
+                intensity={lv * (6 + r.w * r.d * 0.9)}
+                decay={2}
+              />
+            )}
           </group>
         );
       })}
@@ -548,23 +576,33 @@ export function Shell({
   layout,
   mode,
   ceilingVisible,
+  showBackdrop = true,
+  showRoomLights = true,
 }: {
   layout: InteriorLayout;
   mode: LightingMode;
   ceilingVisible: boolean;
+  showBackdrop?: boolean;
+  showRoomLights?: boolean;
 }) {
   return (
     <group>
       <Floors layout={layout} />
       <Walls layout={layout} />
       <Glazing layout={layout} />
-      <Ceilings layout={layout} visible={ceilingVisible} />
+      {(ceilingVisible || showRoomLights) && (
+        <Ceilings
+          layout={layout}
+          visible={ceilingVisible}
+          enablePointLights={showRoomLights}
+        />
+      )}
       {layout.rooms
         .filter((r) => r.kind === 'balcony')
         .map((r) => (
           <Railing key={r.id} room={r} />
         ))}
-      <Backdrop layout={layout} mode={mode} />
+      {showBackdrop && <Backdrop layout={layout} mode={mode} />}
     </group>
   );
 }
