@@ -2,7 +2,20 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Compass, Info, MapPin, Sparkles, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Footprints,
+  Info,
+  MapPin,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   ARRIVAL_STOPS,
   FLOOR_TIERS,
@@ -35,6 +48,15 @@ const RoomLiveModal = dynamic(() => import('@/components/RoomLiveModal'), {
   ssr: false,
 });
 
+const WalkthroughScene = dynamic(() => import('@/components/WalkthroughScene'), {
+  ssr: false,
+  loading: () => (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0c111a] text-xs uppercase tracking-[0.28em] text-white/60">
+      Entering Apartment Walkthrough…
+    </div>
+  ),
+});
+
 function dotColor(status: Availability) {
   if (status === 'Available') return 'bg-[#7ee0a8]';
   if (status === 'Reserved') return 'bg-[#f3c669]';
@@ -57,11 +79,19 @@ export default function Home() {
   const [selectedFlatId, setSelectedFlatId] = useState<string | null>(null);
   const [hoveredFlatId, setHoveredFlatId] = useState<string | null>(null);
 
+  // Smooth cinematic camera walkthrough state (auto-plays on every floor & apartment!)
+  const [tourPlaying, setTourPlaying] = useState(true);
+  const [tourSpeed, setTourSpeed] = useState(1);
+  const [tourResetKey, setTourResetKey] = useState(0);
+  const [tourLabel, setTourLabel] = useState('Floor Overview');
+  const tourProgressRef = useRef<HTMLDivElement | null>(null);
+
   // Arrival stop state
   const [activeStopId, setActiveStopId] = useState<string>('entrance');
   const [showDocket, setShowDocket] = useState(false);
 
-  // 180° Live Room modal state
+  // 180° Live Room modal & Blender Cycles 360° Walkthrough state
+  const [walkthroughFlat, setWalkthroughFlat] = useState<FloorFlat | null>(null);
   const [liveRoomState, setLiveRoomState] = useState<{
     flat: FloorFlat;
     room: InteriorRoom;
@@ -110,6 +140,9 @@ export default function Home() {
       setCutawayFloor(f);
       setSelectedFlatId(null);
       setExpandedTierId(floorTierFor(f).id);
+      setTourLabel('Floor Overview');
+      setTourResetKey((k) => k + 1);
+      setTourPlaying(true);
       setFocusKey((k) => k + 1);
     } else if (next === 'arrival') {
       setSelectedFlatId(null);
@@ -127,6 +160,9 @@ export default function Home() {
     setHoveredFlatId(null);
     setExpandedTierId(tier.id);
     setTab('crown');
+    setTourLabel('Floor Overview');
+    setTourResetKey((k) => k + 1);
+    setTourPlaying(true);
     setFocusKey((k) => k + 1);
   }, []);
 
@@ -138,6 +174,9 @@ export default function Home() {
       setSelectedFloor(floor);
       setSelectedFlatId(null);
       setHoveredFlatId(null);
+      setTourLabel('Floor Overview');
+      setTourResetKey((k) => k + 1);
+      setTourPlaying(true);
       setFocusKey((k) => k + 1);
       return;
     }
@@ -149,8 +188,22 @@ export default function Home() {
   const handleSelectFlat = useCallback((flat: FloorFlat) => {
     setSelectedFlatId(flat.id);
     setHoveredFlatId(null);
-    setFocusKey((k) => k + 1);
+    setTourPlaying(false);
+    // Drop the user straight through the front door into the eye-level room-by-room walkthrough!
+    setWalkthroughFlat(flat);
   }, []);
+
+  const handleTourPause = useCallback(() => {
+    setTourPlaying(false);
+  }, []);
+
+  const stepFlat = (delta: number) => {
+    const list = activePlan.flats;
+    if (list.length === 0) return;
+    const idx = selectedFlatId ? list.findIndex((f) => f.id === selectedFlatId) : -1;
+    const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
+    handleSelectFlat(list[nextIdx]);
+  };
 
   const handlePickStop = useCallback((id: string) => {
     setActiveStopId(id);
@@ -182,7 +235,7 @@ export default function Home() {
       <div className="absolute inset-0">
         <Scene
           light={light}
-          active
+          active={!walkthroughFlat}
           sliceFloor={isCutaway ? cutawayFloor : null}
           selectedFloor={selectedFloor}
           hoveredFloor={hoveredFloor}
@@ -198,6 +251,12 @@ export default function Home() {
           onPickStop={handlePickStop}
           focusKey={focusKey}
           compassRef={compassRef}
+          tourPlaying={isCutaway && tourPlaying && !walkthroughFlat && !liveRoomState}
+          tourSpeed={tourSpeed}
+          tourResetKey={tourResetKey}
+          onTourPause={handleTourPause}
+          onTourLabelChange={setTourLabel}
+          tourProgressRef={tourProgressRef}
         />
       </div>
 
@@ -463,6 +522,9 @@ export default function Home() {
               onClick={() => {
                 if (activeFlat) {
                   setSelectedFlatId(null);
+                  setTourLabel('Floor Overview');
+                  setTourResetKey((k) => k + 1);
+                  setTourPlaying(true);
                   setFocusKey((k) => k + 1);
                 } else {
                   handleSwitchTab('residences');
@@ -473,6 +535,16 @@ export default function Home() {
               <ArrowLeft className="h-3 w-3" />
               {activeFlat ? `All flats · Floor ${cutawayFloor}` : 'Full tower'}
             </button>
+
+            {activeFlat && (
+              <button
+                onClick={() => setWalkthroughFlat(activeFlat)}
+                className="hud-pill-white flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em]"
+              >
+                <Footprints className="h-3.5 w-3.5" />
+                360° Walkthrough
+              </button>
+            )}
           </div>
 
           <div className="rounded-2xl border border-white/12 bg-black/45 px-4 py-2.5 backdrop-blur-md">
@@ -518,10 +590,86 @@ export default function Home() {
             })}
           </div>
 
+          {/* Smooth Cinematic Camera Walkthrough Playback Bar */}
+          <div className="hud-glass flex w-fit flex-wrap items-center gap-2 rounded-full py-1.5 pl-2 pr-3.5">
+            <button
+              type="button"
+              onClick={() => setTourPlaying((p) => !p)}
+              aria-label={tourPlaying ? 'Pause camera walkthrough' : 'Play camera walkthrough'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#11151d] transition hover:bg-[#f0cf8e]"
+            >
+              {tourPlaying ? (
+                <Pause className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5 translate-x-[1px]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setTourResetKey((k) => k + 1);
+                setTourPlaying(true);
+              }}
+              title="Replay walkthrough"
+              aria-label="Replay walkthrough"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/18 bg-white/8 text-white/80 transition hover:bg-white/20 hover:text-white"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+
+            <div className="flex flex-col gap-1 px-1">
+              <div className="flex items-center justify-between gap-4 text-[9.5px] uppercase tracking-[0.16em]">
+                <span className="font-semibold text-white">{tourLabel}</span>
+                <span className="text-[#f0cf8e]">
+                  {tourPlaying ? (activeFlat ? 'Touring flat' : 'Floor sweep') : 'Paused'}
+                </span>
+              </div>
+              <div className="h-1 w-36 overflow-hidden rounded-full bg-white/18 sm:w-44">
+                <div
+                  ref={tourProgressRef}
+                  className="h-full w-full origin-left bg-[#f0cf8e] will-change-transform"
+                  style={{ transform: 'scaleX(0)' }}
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setTourSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 0.65 : 1))
+              }
+              className="cursor-pointer rounded-full border border-white/18 bg-white/8 px-2.5 py-1 text-[9.5px] font-semibold tabular-nums text-white/85 transition hover:bg-white/20"
+            >
+              {tourSpeed === 0.65 ? '0.6×' : tourSpeed === 1.5 ? '1.5×' : '1×'}
+            </button>
+
+            <div className="flex items-center gap-1 border-l border-white/15 pl-2">
+              <button
+                type="button"
+                onClick={() => stepFlat(-1)}
+                title="Previous apartment"
+                aria-label="Previous apartment"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/18 bg-white/8 text-white/80 transition hover:bg-white hover:text-[#11151d]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => stepFlat(1)}
+                title="Next apartment"
+                aria-label="Next apartment"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/18 bg-white/8 text-white/80 transition hover:bg-white hover:text-[#11151d]"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
           <p className="text-[10px] uppercase tracking-[0.18em] text-white/75 drop-shadow">
             {activeFlat
-              ? 'Click numbered room pins (01–06) for live 180° view inside Tower E'
-              : 'Click any apartment on the building to zoom in & tour its rooms'}
+              ? 'Smooth auto-tour active · Drag anytime to pause & inspect, or click 360° Walkthrough'
+              : 'Gliding across every flat · Click an apartment to enter its close-up walkthrough'}
           </p>
         </div>
       )}
@@ -590,6 +738,33 @@ export default function Home() {
       <div className="pointer-events-none fixed bottom-6 right-5 z-20 hidden text-[9.5px] font-medium uppercase tracking-[0.2em] text-white/42 md:block md:right-7 md:bottom-7">
         Krisala × Hiranandani · North Hinjawadi
       </div>
+
+      {/* Eye-level doorway-to-doorway room walkthrough for ANY apartment */}
+      {walkthroughFlat && (
+        <WalkthroughScene
+          floor={cutawayFloor}
+          flat={walkthroughFlat}
+          floorFlats={activePlan.flats}
+          light={light}
+          onChangeLight={setLight}
+          onSwitchFlat={(nextFlat) => {
+            setSelectedFlatId(nextFlat.id);
+            setWalkthroughFlat(nextFlat);
+          }}
+          onExit={() => {
+            setWalkthroughFlat(null);
+            setSelectedFlatId(null);
+            setTourLabel('Floor Overview');
+            setTourResetKey((k) => k + 1);
+            setTourPlaying(true);
+            setFocusKey((k) => k + 1);
+          }}
+          onBook={() => {
+            setWalkthroughFlat(null);
+            setBookingOpen(true);
+          }}
+        />
+      )}
 
       {/* Live 180° Panoramic Room View Modal */}
       {liveRoomState && (

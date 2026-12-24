@@ -26,6 +26,7 @@ import {
 } from '@/data/project';
 import { INTERIORS, type InteriorRoom } from '@/data/interiors';
 import type { Light } from '@/data/units';
+import { buildFlatTourRig, buildFloorOverviewCurve } from '@/lib/tourPath';
 
 interface SceneProps {
   light: Light;
@@ -53,12 +54,19 @@ interface SceneProps {
   focusKey: number;
   /** Direct DOM ref to compass SVG icon so camera dragging triggers zero React re-renders */
   compassRef?: React.RefObject<SVGSVGElement | null>;
+  /** Smooth automatic cinematic camera walkthrough controls for floor plan & apartments */
+  tourPlaying?: boolean;
+  tourSpeed?: number;
+  tourResetKey?: number;
+  onTourPause?: () => void;
+  onTourLabelChange?: (label: string) => void;
+  tourProgressRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 const SKY_GRADIENTS: Record<Light, [string, string, string]> = {
   day: ['#5d8cc2', '#a8cbe6', '#e9eef2'],
-  golden: ['#2c3e5e', '#d68a5c', '#f4c58a'],
-  night: ['#070d1a', '#101b32', '#26334a'],
+  golden: ['#657d96', '#b7b0a7', '#e5be9a'],
+  night: ['#050e23', '#0e2044', '#263c66'],
 };
 
 const LIGHTS = {
@@ -74,26 +82,26 @@ const LIGHTS = {
     env: 0.9,
   },
   golden: {
-    bg: '#b8856c',
-    fog: '#c88d6b',
-    amb: 0.42,
-    sun: '#ffb973',
-    sunInt: 2.65,
-    sunPos: [-34, 24, 18] as [number, number, number],
-    hemiSky: '#98a6c4',
-    hemiGround: '#3d332a',
-    env: 0.78,
+    bg: '#d9b595',
+    fog: '#c9ae97',
+    amb: 0.4,
+    sun: '#ffc388',
+    sunInt: 2.75,
+    sunPos: [-32, 22, 26] as [number, number, number],
+    hemiSky: '#a4b2c4',
+    hemiGround: '#3d3326',
+    env: 0.72,
   },
   night: {
-    bg: '#0c1322',
-    fog: '#101829',
-    amb: 0.28,
-    sun: '#9db4e6',
-    sunInt: 0.85,
-    sunPos: [-20, 26, 16] as [number, number, number],
-    hemiSky: '#3b4e73',
-    hemiGround: '#161b24',
-    env: 0.28,
+    bg: '#081329',
+    fog: '#12213d',
+    amb: 0.24,
+    sun: '#8ea6e8',
+    sunInt: 0.75,
+    sunPos: [-22, 28, 18] as [number, number, number],
+    hemiSky: '#3f5785',
+    hemiGround: '#0e131a',
+    env: 0.24,
   },
 } as const;
 
@@ -145,7 +153,7 @@ function GradientSky({ light }: { light: Light }) {
   );
 }
 
-/** Unified cinematic camera rig for Residences, Full Multi-Flat Cutaway, In-Building Apartment Tour, and Arrival */
+/** Unified cinematic camera rig with butter-smooth Catmull-Rom walkthroughs for every floor & apartment */
 function CameraRig({
   sliceFloor,
   selectedFloor,
@@ -154,6 +162,12 @@ function CameraRig({
   activeStopId,
   focusKey,
   compassRef,
+  tourPlaying = false,
+  tourSpeed = 1,
+  tourResetKey = 0,
+  onTourPause,
+  onTourLabelChange,
+  tourProgressRef,
 }: {
   sliceFloor: number | null;
   selectedFloor: number | null;
@@ -162,6 +176,12 @@ function CameraRig({
   activeStopId: string;
   focusKey: number;
   compassRef?: React.RefObject<SVGSVGElement | null>;
+  tourPlaying?: boolean;
+  tourSpeed?: number;
+  tourResetKey?: number;
+  onTourPause?: () => void;
+  onTourLabelChange?: (label: string) => void;
+  tourProgressRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   const camera = useThree((s) => s.camera);
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
@@ -169,6 +189,35 @@ function CameraRig({
   const lastHeading = useRef(-999);
   const goalPos = useRef(new THREE.Vector3(5.0, 17.5, 56));
   const goalTgt = useRef(new THREE.Vector3(0, 16.2, 0));
+  const tourT = useRef(0);
+  const lastStopLabel = useRef('');
+  const desiredPos = useMemo(() => new THREE.Vector3(), []);
+  const desiredLook = useMemo(() => new THREE.Vector3(), []);
+
+  // Build smooth spline curve whenever active floor or apartment changes
+  const flatTour = useMemo(() => {
+    if (sliceFloor === null || !selectedFlatId || arrivalMode) return null;
+    const baseY = PODIUM_H + (sliceFloor - 1) * FLOOR_H;
+    const plan = getTowerFloorPlan(sliceFloor);
+    const flat = plan.flats.find((f) => f.id === selectedFlatId);
+    if (!flat) return null;
+    return buildFlatTourRig(flat, baseY);
+  }, [sliceFloor, selectedFlatId, arrivalMode]);
+
+  const floorTour = useMemo(() => {
+    if (sliceFloor === null || selectedFlatId || arrivalMode) return null;
+    const baseY = PODIUM_H + (sliceFloor - 1) * FLOOR_H;
+    return buildFloorOverviewCurve(baseY);
+  }, [sliceFloor, selectedFlatId, arrivalMode]);
+
+  // Reset walkthrough progress cleanly when switching floor/flat or pressing Replay
+  useEffect(() => {
+    tourT.current = 0;
+    lastStopLabel.current = '';
+    if (tourProgressRef?.current) {
+      tourProgressRef.current.style.transform = 'scaleX(0)';
+    }
+  }, [sliceFloor, selectedFlatId, tourResetKey, tourProgressRef]);
 
   useEffect(() => {
     flying.current = true;
@@ -200,12 +249,49 @@ function CameraRig({
     }
   }, [sliceFloor, selectedFloor, selectedFlatId, arrivalMode, activeStopId, focusKey]);
 
-  useFrame((_, dt) => {
+  useFrame((_, rawDt) => {
     const c = controls.current;
     if (!c) return;
+    const dt = Math.min(rawDt, 0.05);
 
-    if (flying.current) {
-      const k = 1 - Math.exp(-3.4 * Math.min(dt, 0.05));
+    const activeSpline = flatTour ?? floorTour;
+    if (tourPlaying && activeSpline) {
+      flying.current = false;
+      const dur = activeSpline.totalDurationSec;
+      tourT.current = (tourT.current + (dt * tourSpeed) / dur) % 1;
+      const t = tourT.current;
+
+      // Smooth cosine ease inside apartment entry/exit, linear wrap on orbital floor sweep
+      const easedT = flatTour ? t * t * (3 - 2 * t) * 0.15 + t * 0.85 : t;
+      activeSpline.posCurve.getPointAt(easedT, desiredPos);
+      activeSpline.lookCurve.getPointAt(easedT, desiredLook);
+
+      // Steadicam exponential damping for silky zero-jerk turns
+      const k = 1 - Math.exp(-3.2 * dt);
+      camera.position.lerp(desiredPos, k);
+      c.target.lerp(desiredLook, k);
+      c.update();
+
+      if (tourProgressRef?.current) {
+        tourProgressRef.current.style.transform = `scaleX(${t.toFixed(4)})`;
+      }
+
+      if (onTourLabelChange) {
+        let nextLabel = 'Floor Overview';
+        if (flatTour) {
+          let best = flatTour.stops[0];
+          for (const st of flatTour.stops) {
+            if (easedT >= st.t - 0.04) best = st;
+          }
+          nextLabel = best.label;
+        }
+        if (nextLabel !== lastStopLabel.current) {
+          lastStopLabel.current = nextLabel;
+          onTourLabelChange(nextLabel);
+        }
+      }
+    } else if (flying.current) {
+      const k = 1 - Math.exp(-3.4 * dt);
       camera.position.lerp(goalPos.current, k);
       c.target.lerp(goalTgt.current, k);
       c.update();
@@ -229,7 +315,7 @@ function CameraRig({
     }
   });
 
-  const minDist = sliceFloor !== null ? (selectedFlatId ? 3.2 : 6.0) : 13;
+  const minDist = sliceFloor !== null ? (selectedFlatId ? 1.8 : 5.5) : 13;
 
   return (
     <OrbitControls
@@ -243,6 +329,7 @@ function CameraRig({
       minPolarAngle={0.14}
       onStart={() => {
         flying.current = false;
+        if (tourPlaying) onTourPause?.();
       }}
     />
   );
@@ -327,6 +414,12 @@ const Scene = memo(function Scene({
   onPickStop,
   focusKey,
   compassRef,
+  tourPlaying,
+  tourSpeed,
+  tourResetKey,
+  onTourPause,
+  onTourLabelChange,
+  tourProgressRef,
 }: SceneProps) {
   const L = LIGHTS[light];
   const pinElsRef = useRef<Record<string, HTMLElement | null>>({});
@@ -375,6 +468,7 @@ const Scene = memo(function Scene({
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.08,
+          localClippingEnabled: true,
         }}
         frameloop={active ? 'always' : 'never'}
       >
@@ -461,6 +555,12 @@ const Scene = memo(function Scene({
           activeStopId={activeStopId}
           focusKey={focusKey}
           compassRef={compassRef}
+          tourPlaying={tourPlaying}
+          tourSpeed={tourSpeed}
+          tourResetKey={tourResetKey}
+          onTourPause={onTourPause}
+          onTourLabelChange={onTourLabelChange}
+          tourProgressRef={tourProgressRef}
         />
 
         <OverlayProjector
@@ -602,7 +702,7 @@ const Scene = memo(function Scene({
                       </p>
                       <p className="mt-2 flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#f0cf8e]">
                         <span className="h-1.5 w-1.5 rounded-full bg-[#7ee0a8]" />
-                        Click to open · 180° view
+                        Click to open · 360° view
                       </p>
                     </div>
                   </div>
