@@ -11,7 +11,13 @@ import {
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
 import * as THREE from 'three';
-import Tower, { FLOOR_H, PODIUM_H, floorCenterY } from './Tower';
+import Tower, {
+  FLOOR_H,
+  PODIUM_H,
+  TOWER_FLOOR_CENTER_Z,
+  floorBaseWorldY,
+  floorCenterY,
+} from './Tower';
 import InBuildingFloorPlan, {
   flatCenterWorldPos,
   flatRoomWorldPos,
@@ -65,8 +71,8 @@ interface SceneProps {
 
 const SKY_GRADIENTS: Record<Light, [string, string, string]> = {
   day: ['#5d8cc2', '#a8cbe6', '#e9eef2'],
-  golden: ['#657d96', '#b7b0a7', '#e5be9a'],
-  night: ['#050e23', '#0e2044', '#263c66'],
+  golden: ['#a49f99', '#cbb7a3', '#e5c8ab'],
+  night: ['#0a1a35', '#14284c', '#263c62'],
 };
 
 const LIGHTS = {
@@ -82,25 +88,25 @@ const LIGHTS = {
     env: 0.9,
   },
   golden: {
-    bg: '#d9b595',
-    fog: '#c9ae97',
+    bg: '#d9bfa5',
+    fog: '#ccb39c',
     amb: 0.4,
-    sun: '#ffc388',
-    sunInt: 2.75,
-    sunPos: [-32, 22, 26] as [number, number, number],
-    hemiSky: '#a4b2c4',
-    hemiGround: '#3d3326',
+    sun: '#ffcca0',
+    sunInt: 2.65,
+    sunPos: [-32, 22, 28] as [number, number, number],
+    hemiSky: '#c9c2ba',
+    hemiGround: '#3d3423',
     env: 0.72,
   },
   night: {
-    bg: '#081329',
-    fog: '#12213d',
-    amb: 0.24,
+    bg: '#0c182f',
+    fog: '#152544',
+    amb: 0.22,
     sun: '#8ea6e8',
-    sunInt: 0.75,
+    sunInt: 0.72,
     sunPos: [-22, 28, 18] as [number, number, number],
     hemiSky: '#3f5785',
-    hemiGround: '#0e131a',
+    hemiGround: '#0d0c0a',
     env: 0.24,
   },
 } as const;
@@ -189,6 +195,10 @@ function CameraRig({
   const lastHeading = useRef(-999);
   const goalPos = useRef(new THREE.Vector3(5.0, 17.5, 56));
   const goalTgt = useRef(new THREE.Vector3(0, 16.2, 0));
+  const droneT = useRef(0);
+  const dronePosCurve = useRef<THREE.CatmullRomCurve3 | null>(null);
+  const droneTgtCurve = useRef<THREE.CatmullRomCurve3 | null>(null);
+  const droneDuration = useRef(1.85);
   const tourT = useRef(0);
   const lastStopLabel = useRef('');
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
@@ -220,34 +230,65 @@ function CameraRig({
   }, [sliceFloor, selectedFlatId, tourResetKey, tourProgressRef]);
 
   useEffect(() => {
-    flying.current = true;
+    const startPos = camera.position.clone();
+    const startTgt = controls.current ? controls.current.target.clone() : new THREE.Vector3(0, 16, 0);
+
     if (arrivalMode) {
       const stop = ARRIVAL_STOPS.find((s) => s.id === activeStopId) ?? ARRIVAL_STOPS[0];
       goalPos.current.set(...stop.camPos);
       goalTgt.current.set(...stop.camTarget);
+      droneDuration.current = 1.6;
     } else if (sliceFloor !== null) {
-      const baseY = PODIUM_H + (sliceFloor - 1) * FLOOR_H;
+      const baseY = floorBaseWorldY(sliceFloor);
       const plan = getTowerFloorPlan(sliceFloor);
       const flat = selectedFlatId
         ? plan.flats.find((f) => f.id === selectedFlatId) ?? null
         : null;
 
       if (flat) {
-        goalPos.current.set(flat.x + 1.1, baseY + 5.8, flat.z + 5.1);
-        goalTgt.current.set(flat.x + 0.15, baseY + 0.25, flat.z + 0.1);
+        goalPos.current.set(flat.x + 1.1, baseY + 5.8, flat.z + TOWER_FLOOR_CENTER_Z + 3.2);
+        goalTgt.current.set(flat.x, baseY + 0.25, flat.z + TOWER_FLOOR_CENTER_Z - 1.2);
+        droneDuration.current = 1.35;
       } else {
-        goalPos.current.set(1.2, baseY + 12.2, 12.8);
-        goalTgt.current.set(0.45, baseY + 0.2, 0.35);
+        goalPos.current.set(1.2, baseY + 12.6, TOWER_FLOOR_CENTER_Z + 12.2);
+        goalTgt.current.set(0, baseY + 0.25, TOWER_FLOOR_CENTER_Z);
+        droneDuration.current = 1.85;
       }
     } else if (selectedFloor !== null) {
       const fy = floorCenterY(selectedFloor);
-      goalPos.current.set(12.5, fy + 2.2, 24.5);
-      goalTgt.current.set(0, fy, 0);
+      goalPos.current.set(14.5, fy + 3.0, TOWER_FLOOR_CENTER_Z + 25.5);
+      goalTgt.current.set(0, fy, TOWER_FLOOR_CENTER_Z);
+      droneDuration.current = 1.35;
     } else {
       goalPos.current.set(5.0, 17.5, 56);
-      goalTgt.current.set(0, 16.2, 0);
+      goalTgt.current.set(0, 15.8, TOWER_FLOOR_CENTER_Z);
+      droneDuration.current = 1.75;
     }
-  }, [sliceFloor, selectedFloor, selectedFlatId, arrivalMode, activeStopId, focusKey]);
+
+    // Build graceful sweeping DJI-style drone arc (sweeps outward & upward over building before gliding onto target!)
+    const dist = startPos.distanceTo(goalPos.current);
+    const arcLift = Math.min(14, Math.max(2.5, dist * 0.24));
+    const sideSwing = sliceFloor !== null && !selectedFlatId ? 7.5 : 0;
+    const midPos = startPos.clone().lerp(goalPos.current, 0.46);
+    midPos.y = Math.max(startPos.y, goalPos.current.y) + arcLift;
+    midPos.x += sideSwing;
+    const midTgt = startTgt.clone().lerp(goalTgt.current, 0.55);
+
+    dronePosCurve.current = new THREE.CatmullRomCurve3(
+      [startPos, midPos, goalPos.current.clone()],
+      false,
+      'centripetal',
+      0.5,
+    );
+    droneTgtCurve.current = new THREE.CatmullRomCurve3(
+      [startTgt, midTgt, goalTgt.current.clone()],
+      false,
+      'centripetal',
+      0.5,
+    );
+    droneT.current = 0;
+    flying.current = true;
+  }, [sliceFloor, selectedFloor, selectedFlatId, arrivalMode, activeStopId, focusKey, camera]);
 
   useFrame((_, rawDt) => {
     const c = controls.current;
@@ -255,7 +296,20 @@ function CameraRig({
     const dt = Math.min(rawDt, 0.05);
 
     const activeSpline = flatTour ?? floorTour;
-    if (tourPlaying && activeSpline) {
+    if (flying.current && dronePosCurve.current && droneTgtCurve.current) {
+      // Smooth architectural drone-shot flight curve FIRST (building elevation -> floor plan!)
+      droneT.current = Math.min(1, droneT.current + dt / droneDuration.current);
+      const t = droneT.current;
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      dronePosCurve.current.getPointAt(eased, desiredPos);
+      droneTgtCurve.current.getPointAt(eased, desiredLook);
+      camera.position.copy(desiredPos);
+      c.target.copy(desiredLook);
+      c.update();
+      if (droneT.current >= 1) {
+        flying.current = false;
+      }
+    } else if (tourPlaying && activeSpline) {
       flying.current = false;
       const dur = activeSpline.totalDurationSec;
       tourT.current = (tourT.current + (dt * tourSpeed) / dur) % 1;
@@ -380,8 +434,8 @@ function OverlayProjector({
 
     if (mode === 'floor') {
       for (const f of plan.flats) apply(f.id, flatCenterWorldPos(f, baseY));
-      if (plan.hasRefugeDeck) apply('__refuge__', [-2.48, baseY + 0.72, -1.95]);
-      if (plan.hasFireTank) apply('__firetank__', [-1.72, baseY + 0.85, 2.38]);
+      if (plan.hasRefugeDeck) apply('__refuge__', [-2.62, baseY + 0.72, TOWER_FLOOR_CENTER_Z - 2.65]);
+      if (plan.hasFireTank) apply('__firetank__', [-2.02, baseY + 0.85, TOWER_FLOOR_CENTER_Z + 1.92]);
       return;
     }
 

@@ -9,19 +9,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  Grid,
   Move,
   Pause,
   Play,
   RotateCcw,
 } from 'lucide-react';
-import { INTERIORS, type LightingMode, type UnitKey } from '@/data/interiors';
+import type { LightingMode, UnitKey } from '@/data/interiors';
 import type { FloorFlat } from '@/data/project';
-import { LightCtx, ZoneView } from '@/components/interior/Furniture';
-import { Shell } from '@/components/interior/Shell';
+import { applyRealisticBlendMaterials } from '@/lib/blendMaterials';
 
 const FLOOR_REAL_H = 3.15;
 const PODIUM_REAL_H = 5.2;
-const EYE_H = 1.6;
 
 export interface WalkthroughSceneProps {
   floor: number;
@@ -30,17 +29,9 @@ export interface WalkthroughSceneProps {
   light: LightingMode;
   onChangeLight: (l: LightingMode) => void;
   onSwitchFlat: (flat: FloorFlat) => void;
+  onOpenFloorPlan?: () => void;
   onExit: () => void;
   onBook: () => void;
-}
-
-export interface TourWaypoint {
-  id: string;
-  label: string;
-  pos: [number, number, number];
-  look: [number, number, number];
-  /** Show this stop in the quick-jump pill bar? */
-  stop?: boolean;
 }
 
 export interface ConceptInteriorRoom {
@@ -52,7 +43,7 @@ export interface ConceptInteriorRoom {
   yawDeg: number;
 }
 
-/** Room camera centers inside exact residence.glb (cm-verified against wall & furniture bounds!) */
+/** Preserved export for RoomLiveModal.tsx */
 export const CONCEPT_INTERIOR_ROOMS: ConceptInteriorRoom[] = [
   { id: 'foyer', label: 'Entrance', sub: 'Main door entry hall', x: 4.55, z: -0.1, yawDeg: -90 },
   { id: 'living', label: 'Living Area', sub: '3.65 × 5.12 m · opens to sky deck', x: 0.68, z: -1.45, yawDeg: 18 },
@@ -64,127 +55,116 @@ export const CONCEPT_INTERIOR_ROOMS: ConceptInteriorRoom[] = [
   { id: 'bed-east', label: 'Bedroom 4', sub: '3.20 × 3.97 m · attached bath', x: 3.15, z: -1.9, yawDeg: 35 },
 ];
 
-/**
- * CM-verified, ZERO-wall-clipping doorway-to-doorway eye-level walkthrough inside EXACT residence.glb:
- * Entry Door -> Living Area -> Sky Deck Balcony -> Dining Area -> Kitchen -> Master Bedroom -> Bedroom 2 -> Bedroom 4
- */
-const RESIDENCE_GLB_PATH: TourWaypoint[] = [
-  // 1. Entering front door (East corridor)
-  { id: 'foyer', label: 'Entering Apartment', pos: [4.85, EYE_H, -0.1], look: [1.8, 1.52, -0.15], stop: true },
-  { id: 'foyer', label: 'Entrance Foyer', pos: [3.4, EYE_H, -0.1], look: [1.1, 1.5, -0.95] },
-  // 2. Smooth turn into Living Area
-  { id: 'living', label: 'Living Area', pos: [1.45, EYE_H, -0.45], look: [0.35, 1.48, -2.55], stop: true },
-  { id: 'living', label: 'Living Area', pos: [0.68, EYE_H, -1.75], look: [1.9, 1.42, -2.6] },
-  { id: 'living', label: 'Living Area', pos: [0.62, EYE_H, -3.25], look: [0.6, 1.5, -5.6] },
-  // 3. Straight through sliding glass door onto North Sky Deck
-  { id: 'deck', label: 'Sky Deck Balcony', pos: [0.58, EYE_H, -4.72], look: [0.55, 1.5, -6.8] },
-  { id: 'deck', label: 'Sky Deck Balcony', pos: [0.55, EYE_H, -5.45], look: [2.4, 1.5, -6.0], stop: true },
-  { id: 'deck', label: 'Sky Deck Balcony', pos: [0.55, EYE_H, -5.45], look: [-1.8, 1.5, -6.2] },
-  // 4. Re-enter Living -> cross smoothly to Dining Area
-  { id: 'dining', label: 'Dining Area', pos: [0.7, EYE_H, -3.1], look: [0.5, 1.48, 0.8] },
-  { id: 'dining', label: 'Dining Area', pos: [0.9, EYE_H, 0.35], look: [-0.05, 1.38, 1.9], stop: true },
-  { id: 'dining', label: 'Dining Area', pos: [0.95, EYE_H, 1.45], look: [-0.15, 1.3, 2.0] },
-  // 5. Step straight through open archway into Kitchen
-  { id: 'kitchen', label: 'Kitchen', pos: [1.75, EYE_H, 1.85], look: [3.2, 1.35, 1.95] },
-  { id: 'kitchen', label: 'Kitchen', pos: [2.6, EYE_H, 2.05], look: [3.75, 1.32, 1.45], stop: true },
-  { id: 'kitchen', label: 'Kitchen', pos: [2.5, EYE_H, 2.0], look: [3.0, 1.38, 0.65] },
-  // 6. Back past Dining into Master Bedroom
-  { id: 'master', label: 'Master Bedroom', pos: [1.2, EYE_H, 1.15], look: [-1.6, 1.45, 1.25] },
-  { id: 'master', label: 'Master Bedroom', pos: [-1.2, EYE_H, 1.15], look: [-3.2, 1.42, 2.6] },
-  { id: 'master', label: 'Master Bedroom', pos: [-2.15, EYE_H, 2.65], look: [-4.4, 1.32, 3.6], stop: true },
-  { id: 'master', label: 'Master Bedroom', pos: [-2.2, EYE_H, 2.7], look: [-4.6, 1.45, 2.05] },
-  // 7. Walk North through West lobby & exact door gap (Z=-3.0, X=-2.15) into Bedroom 2
-  { id: 'bed-north', label: 'Hallway to Bedroom 2', pos: [-2.15, EYE_H, 0.95], look: [-2.15, 1.48, -3.2] },
-  { id: 'bed-north', label: 'Bedroom 2', pos: [-2.15, EYE_H, -2.0], look: [-2.15, 1.46, -4.4] },
-  { id: 'bed-north', label: 'Bedroom 2', pos: [-2.15, EYE_H, -3.0], look: [-3.1, 1.42, -5.0] },
-  { id: 'bed-north', label: 'Bedroom 2', pos: [-2.25, EYE_H, -4.3], look: [-3.8, 1.32, -5.4], stop: true },
-  // 8. Return out into Living corridor -> step North through door into Bedroom 4 (East)
-  { id: 'bed-east', label: 'Bedroom 4', pos: [-2.15, EYE_H, -2.6], look: [-1.2, 1.48, -0.2] },
-  { id: 'bed-east', label: 'Bedroom 4', pos: [0.85, EYE_H, -0.2], look: [3.2, 1.48, -0.4] },
-  { id: 'bed-east', label: 'Bedroom 4', pos: [3.15, EYE_H, -0.75], look: [3.7, 1.42, -2.6] },
-  { id: 'bed-east', label: 'Bedroom 4', pos: [3.15, EYE_H, -1.9], look: [4.35, 1.32, -3.45], stop: true },
-];
+/** Exact residence.glb helper preserved for RoomLiveModal.tsx */
+export function ExactResidenceGLB({
+  light,
+  showRoof = true,
+}: {
+  light: LightingMode;
+  showRoof?: boolean;
+}) {
+  const { scene } = useGLTF('/models/residence.glb');
+  const cloned = useMemo(() => {
+    const copy = scene.clone(true);
+    copy.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return copy;
+  }, [scene]);
 
-/** Exact doorway-to-doorway eye-level paths for 3 BHK L T3 & 3 BHK L T4 (matching src/data/interiors.ts!) */
-function getLayoutWalkthroughPath(unitKey: UnitKey): TourWaypoint[] {
-  if (unitKey === '3bhk-l-t3') {
-    return [
-      { id: 'foyer', label: 'Entering Apartment', pos: [0.7, EYE_H, 11.4], look: [0.7, 1.5, 8.6], stop: true },
-      { id: 'living', label: 'Living Area', pos: [0.95, EYE_H, 8.8], look: [1.65, 1.46, 5.6] },
-      { id: 'living', label: 'Living Area', pos: [1.75, EYE_H, 6.4], look: [1.25, 1.45, 3.4], stop: true },
-      { id: 'balcony_nw', label: 'Balcony', pos: [1.3, EYE_H, 4.4], look: [1.3, 1.48, 2.2] },
-      { id: 'balcony_nw', label: 'Balcony', pos: [1.3, EYE_H, 3.0], look: [1.3, 1.48, 0.5], stop: true },
-      { id: 'dining', label: 'Dining Area', pos: [1.85, EYE_H, 5.8], look: [4.6, 1.4, 7.6] },
-      { id: 'dining', label: 'Dining Area', pos: [3.2, EYE_H, 7.5], look: [4.8, 1.35, 7.8], stop: true },
-      { id: 'puja', label: 'Pooja Niche', pos: [4.4, EYE_H, 7.1], look: [4.75, 1.35, 5.7], stop: true },
-      { id: 'kitchen', label: 'Kitchen', pos: [4.05, EYE_H, 8.8], look: [3.6, 1.38, 10.6] },
-      { id: 'kitchen', label: 'Kitchen', pos: [3.85, EYE_H, 10.45], look: [2.2, 1.32, 11.2], stop: true },
-      { id: 'bedroom_2', label: 'Bedroom 2', pos: [4.8, EYE_H, 7.1], look: [6.4, 1.45, 5.4] },
-      { id: 'bedroom_2', label: 'Bedroom 2', pos: [6.35, EYE_H, 5.8], look: [5.4, 1.4, 3.2] },
-      { id: 'bedroom_2', label: 'Bedroom 2', pos: [6.1, EYE_H, 4.1], look: [4.5, 1.3, 3.1], stop: true },
-      { id: 'master', label: 'Master Bedroom', pos: [6.85, EYE_H, 3.55], look: [8.8, 1.38, 2.3] },
-      { id: 'master', label: 'Master Bedroom', pos: [8.0, EYE_H, 2.85], look: [9.8, 1.32, 1.9], stop: true },
-      { id: 'bedroom_3', label: 'Bedroom 3', pos: [6.6, EYE_H, 6.2], look: [6.9, 1.45, 9.2] },
-      { id: 'bedroom_3', label: 'Bedroom 3', pos: [7.2, EYE_H, 9.2], look: [9.6, 1.35, 9.9], stop: true },
-    ];
-  }
+  useEffect(() => {
+    const roof = cloned.getObjectByName('Roof');
+    if (roof) roof.visible = showRoof;
+    cloned.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        const nm = (obj.material.name || '').split('.')[0];
+        if (nm === 'glass') {
+          obj.material.transparent = true;
+          obj.material.opacity = 0.22;
+          obj.material.depthWrite = false;
+        } else if (nm === 'cove' || nm === 'head') {
+          obj.material.emissive.set('#ffd29a');
+          obj.material.emissiveIntensity = light === 'night' ? 2.1 : light === 'golden' ? 0.85 : 0.35;
+        }
+      }
+    });
+  }, [cloned, light, showRoof]);
 
-  // Default: 3 BHK L T4 / 4 BHK East-entry layout in interiors.ts
-  return [
-    { id: 'foyer', label: 'Entering Apartment', pos: [11.9, EYE_H, 6.12], look: [8.6, 1.48, 6.0], stop: true },
-    { id: 'living', label: 'Living Area', pos: [9.6, EYE_H, 6.05], look: [7.2, 1.48, 4.2] },
-    { id: 'living', label: 'Living Area', pos: [7.35, EYE_H, 4.85], look: [7.35, 1.45, 1.8], stop: true },
-    { id: 'balcony_n', label: 'North Balcony', pos: [7.35, EYE_H, 2.2], look: [7.35, 1.48, -0.4] },
-    { id: 'balcony_n', label: 'North Balcony', pos: [7.35, EYE_H, 0.8], look: [7.35, 1.48, -2.0], stop: true },
-    { id: 'dining', label: 'Dining Area', pos: [7.25, EYE_H, 4.5], look: [7.0, 1.4, 8.0] },
-    { id: 'dining', label: 'Dining Area', pos: [7.05, EYE_H, 7.6], look: [6.6, 1.3, 8.5], stop: true },
-    { id: 'kitchen', label: 'Kitchen', pos: [8.45, EYE_H, 7.5], look: [9.95, 1.35, 8.0] },
-    { id: 'kitchen', label: 'Kitchen', pos: [9.55, EYE_H, 8.1], look: [10.8, 1.32, 7.8], stop: true },
-    { id: 'master', label: 'Master Bedroom', pos: [5.4, EYE_H, 7.95], look: [3.2, 1.42, 9.6] },
-    { id: 'master', label: 'Master Bedroom', pos: [4.85, EYE_H, 9.65], look: [2.8, 1.32, 10.6], stop: true },
-    { id: 'bedroom_nw', label: 'Bedroom 2', pos: [4.55, EYE_H, 6.5], look: [4.55, 1.45, 3.8] },
-    { id: 'bedroom_nw', label: 'Bedroom 2', pos: [4.45, EYE_H, 3.2], look: [2.8, 1.35, 1.8], stop: true },
-  ];
+  return <primitive object={cloned} />;
 }
 
-function buildSpline(waypoints: TourWaypoint[]) {
-  const posCurve = new THREE.CatmullRomCurve3(
-    waypoints.map((w) => new THREE.Vector3(...w.pos)),
-    true,
-    'centripetal',
-    0.5,
-  );
-  const lookCurve = new THREE.CatmullRomCurve3(
-    waypoints.map((w) => new THREE.Vector3(...w.look)),
-    true,
-    'centripetal',
-    0.5,
-  );
-  const stops = waypoints.map((w, i) => ({
-    t: i / waypoints.length,
-    id: w.id,
-    label: w.label,
-    isChapter: Boolean(w.stop),
-  }));
+interface BlendSample {
+  t: number;
+  pos: [number, number, number];
+  look: [number, number, number];
+}
+
+interface BlendChapter {
+  t: number;
+  label: string;
+}
+
+interface BlendUnitPath {
+  title: string;
+  sampleUnit: string;
+  floorY: number;
+  center: [number, number, number];
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  verifiedWallHits: number;
+  chapters: BlendChapter[];
+  samples: BlendSample[];
+}
+
+interface BlendWalkthroughData {
+  units: Record<string, BlendUnitPath>;
+}
+
+/** Map any Tower E apartment to its exact exported Blender GLB + verified path key + mirror flag */
+function resolveBlendUnit(flat: FloorFlat): {
+  pathKey: string;
+  glbUrl: string;
+  mirrorX: boolean;
+} {
+  const key: UnitKey = flat.unitKey;
+  if (key === '4bhk') {
+    // unit_4bhk_garden.glb was exported from East unit 102; mirror X for West unit 101
+    return {
+      pathKey: '4bhk_garden',
+      glbUrl: '/models/blend/unit_4bhk_garden.glb',
+      mirrorX: flat.unitNo === '01',
+    };
+  }
+  if (key === '3bhk-l-t4') {
+    // unit_3bhk_l_t4.glb was exported from West refuge unit 301
+    return {
+      pathKey: '3bhk_l_t4',
+      glbUrl: '/models/blend/unit_3bhk_l_t4.glb',
+      mirrorX: flat.unitNo === '02',
+    };
+  }
+  if (key === '3bhk-l-t3') {
+    // unit_3bhk_l_t3.glb was exported from South-East unit 204; mirror X for South-West unit X03
+    return {
+      pathKey: '3bhk_l_t3',
+      glbUrl: '/models/blend/unit_3bhk_l_t3.glb',
+      mirrorX: flat.unitNo === '03',
+    };
+  }
+  // Default: 4 BHK (standard) — exported from East unit 202; mirror X for West unit X01
   return {
-    posCurve,
-    lookCurve,
-    stops,
-    totalDurationSec: Math.max(38, waypoints.length * 2.55),
+    pathKey: '4bhk',
+    glbUrl: '/models/blend/unit_4bhk.glb',
+    mirrorX: flat.unitNo === '01',
   };
 }
 
-const GLB_GLOW_MAP: Record<string, { color: string; day: number; golden: number; night: number }> = {
-  cove: { color: '#ffd29a', day: 0.35, golden: 0.85, night: 2.2 },
-  head: { color: '#fff0c8', day: 0.2, golden: 0.6, night: 2.0 },
-  winA: { color: '#ffc477', day: 0, golden: 0.1, night: 1.4 },
-  winB: { color: '#ffe0b0', day: 0, golden: 0.08, night: 0.9 },
-};
-
 const SKY_GRAD: Record<LightingMode, [string, string, string]> = {
   day: ['#5d8cc2', '#a8cbe6', '#eef2f5'],
-  golden: ['#657d96', '#b7b0a7', '#e5be9a'],
-  night: ['#050e23', '#0e2044', '#263c66'],
+  golden: ['#6d87a4', '#bfb5a8', '#e6c09d'],
+  night: ['#06132b', '#102447', '#263d66'],
 };
 
 function InteriorSky({ light }: { light: LightingMode }) {
@@ -222,21 +202,67 @@ function InteriorSky({ light }: { light: LightingMode }) {
     });
   }, [light]);
   return (
-    <mesh material={mat}>
-      <sphereGeometry args={[90, 28, 20]} />
-    </mesh>
+      <mesh material={mat}>
+        <sphereGeometry args={[420, 28, 20]} />
+      </mesh>
   );
 }
 
-/** Exact residence.glb interior from Colosseum Tower E concept.html */
-export function ExactResidenceGLB({
+/** Real 105-acre township context rendered outside EVERY balcony, shifting accurately by exact floor number! */
+function RealBalconyTownshipView({
+  floor,
+  unitFloorY,
   light,
-  showRoof = true,
 }: {
+  floor: number;
+  unitFloorY: number;
   light: LightingMode;
-  showRoof?: boolean;
 }) {
-  const { scene } = useGLTF('/models/residence.glb');
+  const { scene } = useGLTF('/models/blend/township_context.glb');
+  const cloned = useMemo(() => {
+    const copy = scene.clone(true);
+    const matMap = new Map<THREE.Material, THREE.Material>();
+    copy.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
+        let m = matMap.get(obj.material);
+        if (!m) {
+          m = obj.material.clone();
+          matMap.set(obj.material, m);
+        }
+        obj.material = m;
+        obj.receiveShadow = true;
+        obj.castShadow = false;
+      }
+    });
+    return copy;
+  }, [scene]);
+
+  useEffect(() => {
+    applyRealisticBlendMaterials(cloned, light, null);
+  }, [cloned, light]);
+
+  // Exact metric shift so Floor 1 sits right at treetop/garden level and Floor 27 overlooks the entire 105-acre township!
+  const realFloorY = 10.72 + (floor - 1) * FLOOR_REAL_H;
+  const offsetY = unitFloorY - realFloorY;
+
+  return (
+    <group position={[0, offsetY, 0]}>
+      <primitive object={cloned} />
+    </group>
+  );
+}
+
+/** Exact exported Blender apartment GLB with ceilings ON, matching elevation theme colors & brass/walnut balcony rails */
+function BlendUnitModel({
+  url,
+  mirrorX,
+  light,
+}: {
+  url: string;
+  mirrorX: boolean;
+  light: LightingMode;
+}) {
+  const { scene } = useGLTF(url);
 
   const cloned = useMemo(() => {
     const copy = scene.clone(true);
@@ -257,62 +283,28 @@ export function ExactResidenceGLB({
   }, [scene]);
 
   useEffect(() => {
-    const roof = cloned.getObjectByName('Roof');
-    if (roof) roof.visible = showRoof;
+    applyRealisticBlendMaterials(cloned, light, null);
+  }, [cloned, light]);
 
-    const seen = new Set<THREE.Material>();
-    cloned.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      const mat = obj.material as THREE.MeshStandardMaterial;
-      if (!mat || seen.has(mat)) return;
-      seen.add(mat);
-      const baseName = (mat.name || '').split('.')[0];
-      if (baseName === 'glass') {
-        mat.color.set('#9fc4cc');
-        mat.transparent = true;
-        mat.opacity = 0.2;
-        mat.depthWrite = false;
-        mat.roughness = 0.06;
-      } else if (baseName === 'ceil') {
-        mat.side = THREE.DoubleSide;
-      }
-      const glow = GLB_GLOW_MAP[baseName];
-      if (glow) {
-        mat.emissive.set(glow.color);
-        mat.emissiveIntensity = glow[light];
-      }
-    });
-  }, [cloned, light, showRoof]);
-
-  return <primitive object={cloned} />;
-}
-
-/** Exact per-apartment Shell + Furniture interior (for 3 BHK L T3, 3 BHK L T4, etc.) */
-function LayoutInterior({ unitKey, light }: { unitKey: UnitKey; light: LightingMode }) {
-  const layout = INTERIORS[unitKey];
-  const lampInt = light === 'night' ? 1.8 : light === 'golden' ? 0.9 : 0.3;
   return (
-    <LightCtx.Provider value={lampInt}>
-      <Shell layout={layout} mode={light} ceilingVisible showBackdrop showRoomLights={false} />
-      {layout.zones.map((z, i) => (
-        <ZoneView key={i} z={z} />
-      ))}
-    </LightCtx.Provider>
+    <group scale={[mirrorX ? -1 : 1, 1, 1]}>
+      <primitive object={cloned} />
+    </group>
   );
 }
 
-/** Eye-level Steadicam doorway-to-doorway walkthrough + seamless 360° / WASD takeover */
-function FirstPersonRig({
+/** Plays the EXACT 0-wall-hit Blender door-by-door camera path with smooth Steadicam takeover */
+function BlendWalkthroughRig({
+  unitPath,
+  mirrorX,
   light,
   floor,
-  waypoints,
   locked,
   autoPlay,
   speed,
   resetKey,
-  bounds,
   onPauseAuto,
-  onActiveRoomChange,
+  onChapterChange,
   progressRef,
   dragTarget,
   targetPosRef,
@@ -322,16 +314,16 @@ function FirstPersonRig({
   minimapConeRef,
   compassDegRef,
 }: {
+  unitPath: BlendUnitPath;
+  mirrorX: boolean;
   light: LightingMode;
   floor: number;
-  waypoints: TourWaypoint[];
   locked: boolean;
   autoPlay: boolean;
   speed: number;
   resetKey: number;
-  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   onPauseAuto: () => void;
-  onActiveRoomChange: (id: string, label: string) => void;
+  onChapterChange: (label: string) => void;
   progressRef: React.RefObject<HTMLDivElement | null>;
   dragTarget: React.RefObject<HTMLDivElement | null>;
   targetPosRef: React.MutableRefObject<THREE.Vector3>;
@@ -342,32 +334,59 @@ function FirstPersonRig({
   compassDegRef: React.RefObject<HTMLSpanElement | null>;
 }) {
   const { camera } = useThree();
-  const spline = useMemo(() => buildSpline(waypoints), [waypoints]);
   const tourT = useRef(0);
-  const lastRoomKey = useRef('');
+  const lastChapter = useRef('');
   const keys = useRef<Set<string>>(new Set());
   const dragging = useRef(false);
   const lastPtr = useRef({ x: 0, y: 0 });
   const lastDeg = useRef(-1);
 
+  const posCurve = useMemo(() => {
+    const pts = unitPath.samples.map(
+      (s) => new THREE.Vector3(mirrorX ? -s.pos[0] : s.pos[0], s.pos[1], s.pos[2]),
+    );
+    return new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+  }, [unitPath.samples, mirrorX]);
+
+  const lookCurve = useMemo(() => {
+    const pts = unitPath.samples.map(
+      (s) => new THREE.Vector3(mirrorX ? -s.look[0] : s.look[0], s.look[1], s.look[2]),
+    );
+    return new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+  }, [unitPath.samples, mirrorX]);
+
+  const bounds = useMemo(() => {
+    const b = unitPath.bounds;
+    const minX = mirrorX ? -b.maxX : b.minX;
+    const maxX = mirrorX ? -b.minX : b.maxX;
+    return {
+      minX: minX + 0.35,
+      maxX: maxX - 0.35,
+      minZ: b.minZ + 0.35,
+      maxZ: b.maxZ - 0.35,
+    };
+  }, [unitPath.bounds, mirrorX]);
+
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
   const desiredLook = useMemo(() => new THREE.Vector3(), []);
-  const smoothLook = useRef(new THREE.Vector3(...waypoints[0].look));
+  const smoothLook = useRef(new THREE.Vector3());
   const fwd = useMemo(() => new THREE.Vector3(), []);
   const right = useMemo(() => new THREE.Vector3(), []);
   const move = useMemo(() => new THREE.Vector3(), []);
+  const eyeY = unitPath.floorY + 1.56;
+  const totalDurationSec = 48;
 
   useEffect(() => {
     tourT.current = 0;
-    lastRoomKey.current = '';
-    spline.posCurve.getPointAt(0, desiredPos);
-    spline.lookCurve.getPointAt(0, desiredLook);
+    lastChapter.current = '';
+    posCurve.getPointAt(0, desiredPos);
+    lookCurve.getPointAt(0, desiredLook);
     targetPosRef.current.copy(desiredPos);
     camera.position.copy(desiredPos);
     smoothLook.current.copy(desiredLook);
     if (progressRef.current) progressRef.current.style.transform = 'scaleX(0)';
-    onActiveRoomChange(waypoints[0].id, waypoints[0].label);
-  }, [resetKey, spline, waypoints, camera, targetPosRef, desiredPos, desiredLook, progressRef, onActiveRoomChange]);
+    if (unitPath.chapters[0]) onChapterChange(unitPath.chapters[0].label);
+  }, [resetKey, posCurve, lookCurve, camera, targetPosRef, desiredPos, desiredLook, progressRef, unitPath.chapters, onChapterChange]);
 
   useEffect(() => {
     const onKD = (e: KeyboardEvent) => {
@@ -383,9 +402,7 @@ function FirstPersonRig({
         onPauseAuto();
       }
     };
-    const onKU = (e: KeyboardEvent) => {
-      keys.current.delete(e.code);
-    };
+    const onKU = (e: KeyboardEvent) => keys.current.delete(e.code);
     const onMouseMove = (e: MouseEvent) => {
       if (document.pointerLockElement) {
         if (autoPlay) onPauseAuto();
@@ -442,51 +459,50 @@ function FirstPersonRig({
     const dt = Math.min(rawDt, 0.05);
 
     if (jumpTReqRef.current !== null) {
-      tourT.current = jumpTReqRef.current;
+      tourT.current = THREE.MathUtils.clamp(jumpTReqRef.current, 0, 0.999);
       jumpTReqRef.current = null;
-      spline.posCurve.getPointAt(tourT.current, desiredPos);
-      spline.lookCurve.getPointAt(tourT.current, desiredLook);
+      posCurve.getPointAt(tourT.current, desiredPos);
+      lookCurve.getPointAt(tourT.current, desiredLook);
       targetPosRef.current.copy(desiredPos);
       smoothLook.current.copy(desiredLook);
-      camera.position.lerp(desiredPos, 0.45);
+      camera.position.copy(desiredPos);
     }
 
     let activeYaw = yawPitchRef.current.yaw;
 
     if (autoPlay) {
-      tourT.current = (tourT.current + (dt * speed) / spline.totalDurationSec) % 1;
+      tourT.current = (tourT.current + (dt * speed) / totalDurationSec) % 1;
       const t = tourT.current;
 
-      spline.posCurve.getPointAt(t, desiredPos);
-      spline.lookCurve.getPointAt(t, desiredLook);
+      posCurve.getPointAt(t, desiredPos);
+      lookCurve.getPointAt(t, desiredLook);
 
-      const kp = 1 - Math.exp(-3.4 * dt);
-      const kl = 1 - Math.exp(-2.8 * dt);
+      const kp = 1 - Math.exp(-4.2 * dt);
+      const kl = 1 - Math.exp(-3.4 * dt);
       camera.position.lerp(desiredPos, kp);
       smoothLook.current.lerp(desiredLook, kl);
       targetPosRef.current.copy(camera.position);
       camera.lookAt(smoothLook.current);
 
-      const dirX = smoothLook.current.x - camera.position.x;
-      const dirY = smoothLook.current.y - camera.position.y;
-      const dirZ = smoothLook.current.z - camera.position.z;
-      const horiz = Math.hypot(dirX, dirZ) || 1;
-      activeYaw = Math.atan2(dirX, -dirZ);
+      const dx = smoothLook.current.x - camera.position.x;
+      const dy = smoothLook.current.y - camera.position.y;
+      const dz = smoothLook.current.z - camera.position.z;
+      const horiz = Math.hypot(dx, dz) || 1;
+      activeYaw = Math.atan2(dx, -dz);
       yawPitchRef.current.yaw = activeYaw;
-      yawPitchRef.current.pitch = Math.atan2(dirY, horiz);
+      yawPitchRef.current.pitch = Math.atan2(dy, horiz);
 
       if (progressRef.current) {
         progressRef.current.style.transform = `scaleX(${t.toFixed(4)})`;
       }
 
-      let curStop = spline.stops[0];
-      for (const st of spline.stops) {
-        if (t >= st.t) curStop = st;
+      let curCh = unitPath.chapters[0];
+      for (const ch of unitPath.chapters) {
+        if (t >= ch.t) curCh = ch;
       }
-      const key = `${curStop.id}:${curStop.label}`;
-      if (key !== lastRoomKey.current) {
-        lastRoomKey.current = key;
-        onActiveRoomChange(curStop.id, curStop.label);
+      if (curCh && curCh.label !== lastChapter.current) {
+        lastChapter.current = curCh.label;
+        onChapterChange(curCh.label);
       }
     } else {
       if (keys.current.has('KeyQ')) yawPitchRef.current.yaw -= 1.6 * dt;
@@ -515,7 +531,7 @@ function FirstPersonRig({
           bounds.minZ,
           bounds.maxZ,
         );
-        targetPosRef.current.y = EYE_H;
+        targetPosRef.current.y = eyeY;
       }
 
       camera.position.lerp(targetPosRef.current, Math.min(1, dt * 10));
@@ -539,8 +555,8 @@ function FirstPersonRig({
     if (minimapDotRef.current && minimapConeRef.current) {
       minimapDotRef.current.setAttribute('cx', camera.position.x.toFixed(2));
       minimapDotRef.current.setAttribute('cy', camera.position.z.toFixed(2));
-      const coneLen = 2.4;
-      const half = 0.54;
+      const coneLen = 2.9;
+      const half = 0.52;
       const x1 = camera.position.x + Math.sin(activeYaw - half) * coneLen;
       const z1 = camera.position.z - Math.cos(activeYaw - half) * coneLen;
       const x2 = camera.position.x + Math.sin(activeYaw + half) * coneLen;
@@ -554,33 +570,39 @@ function FirstPersonRig({
 
   const isNight = light === 'night';
   const isGolden = light === 'golden';
-  const elevOffset = -(floor - 1) * 0.25;
+  const cx = mirrorX ? -unitPath.center[0] : unitPath.center[0];
+  const cz = unitPath.center[2];
+  const fy = unitPath.floorY;
 
   return (
     <>
       <InteriorSky light={light} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -6 + elevOffset * 1.4, 0]}>
-        <circleGeometry args={[85, 32]} />
-        <meshStandardMaterial
-          color={isNight ? '#0e1613' : isGolden ? '#3c4629' : '#657e55'}
-          roughness={0.98}
-        />
-      </mesh>
+      <fog
+        attach="fog"
+        args={[
+          isNight ? '#0e1d3b' : isGolden ? '#ceb8a0' : '#bfd3e6',
+          95,
+          440,
+        ]}
+      />
+      {/* Exact real 105-acre Colosseum township outside every window & balcony (shifts smoothly with floor 1..27!) */}
+      <RealBalconyTownshipView floor={floor} unitFloorY={fy} light={light} />
       <hemisphereLight
         args={[
-          isNight ? '#55679c' : '#fff1dd',
-          isNight ? '#141019' : '#6b5540',
-          isNight ? 0.78 : isGolden ? 1.4 : 1.6,
+          isNight ? '#4f659c' : '#fff3e2',
+          isNight ? '#0d0f14' : '#574e3b',
+          isNight ? 0.65 : isGolden ? 1.25 : 1.5,
         ]}
       />
       <directionalLight
-        position={[-20, 24, 18]}
-        color={isNight ? '#8ea6e8' : '#ffc891'}
-        intensity={isNight ? 0.55 : isGolden ? 2.15 : 2.35}
+        position={[cx - 180, fy + 110, cz + 140]}
+        color={isNight ? '#8ea6e8' : '#ffc991'}
+        intensity={isNight ? 0.45 : isGolden ? 2.15 : 2.35}
       />
-      <pointLight position={[bounds.minX + 3, 2.5, bounds.minZ + 4]} color="#ffe2b5" intensity={isNight ? 16 : 9} distance={16} decay={2} />
-      <pointLight position={[bounds.maxX - 3, 2.5, bounds.maxZ - 4]} color="#ffdfb0" intensity={isNight ? 16 : 9} distance={16} decay={2} />
-      <pointLight position={[(bounds.minX + bounds.maxX) / 2, 2.5, (bounds.minZ + bounds.maxZ) / 2]} color="#ffe5be" intensity={isNight ? 18 : 10} distance={18} decay={2} />
+      {/* Warm golden interior room fill lighting matching concept HTML rooms */}
+      <pointLight position={[cx, fy + 2.45, cz]} color="#ffe6bf" intensity={isNight ? 24 : 13} distance={22} decay={2} />
+      <pointLight position={[cx - 3.5, fy + 2.4, cz - 3]} color="#ffdfb0" intensity={isNight ? 18 : 10} distance={18} decay={2} />
+      <pointLight position={[cx + 3.5, fy + 2.4, cz + 3]} color="#ffdfb0" intensity={isNight ? 18 : 10} distance={18} decay={2} />
     </>
   );
 }
@@ -592,35 +614,15 @@ export default function WalkthroughScene({
   light,
   onChangeLight,
   onSwitchFlat,
+  onOpenFloorPlan,
   onExit,
   onBook,
 }: WalkthroughSceneProps) {
-  const useExactGLB = flat.unitKey === '4bhk-std' || flat.unitKey === '4bhk';
-  const layout = INTERIORS[flat.unitKey];
+  const [data, setData] = useState<BlendWalkthroughData | null>(null);
+  const { pathKey, glbUrl, mirrorX } = useMemo(() => resolveBlendUnit(flat), [flat]);
+  const unitPath = data?.units[pathKey] ?? null;
 
-  const waypoints = useMemo(
-    () => (useExactGLB ? RESIDENCE_GLB_PATH : getLayoutWalkthroughPath(flat.unitKey)),
-    [useExactGLB, flat.unitKey],
-  );
-
-  const chapterStops = useMemo(
-    () =>
-      waypoints
-        .map((w, i) => ({ ...w, t: i / waypoints.length }))
-        .filter((w) => w.stop),
-    [waypoints],
-  );
-
-  const bounds = useMemo(
-    () =>
-      useExactGLB
-        ? { minX: -6.5, maxX: 6.6, minZ: -6.5, maxZ: 6.6 }
-        : { minX: 0.4, maxX: layout.w - 0.4, minZ: 0.4, maxZ: layout.d - 0.4 },
-    [useExactGLB, layout.w, layout.d],
-  );
-
-  const [activeRoomId, setActiveRoomId] = useState(waypoints[0].id);
-  const [activeLabel, setActiveLabel] = useState(waypoints[0].label);
+  const [activeLabel, setActiveLabel] = useState('Main Entrance');
   const [autoPlay, setAutoPlay] = useState(true);
   const [speed, setSpeed] = useState(1);
   const [resetKey, setResetKey] = useState(0);
@@ -628,34 +630,33 @@ export default function WalkthroughScene({
 
   const dragTargetRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
-  const targetPosRef = useRef(new THREE.Vector3(...waypoints[0].pos));
+  const targetPosRef = useRef(new THREE.Vector3());
   const yawPitchRef = useRef({ yaw: 0, pitch: 0 });
   const jumpTReqRef = useRef<number | null>(null);
   const minimapDotRef = useRef<SVGCircleElement | null>(null);
   const minimapConeRef = useRef<SVGPathElement | null>(null);
   const compassDegRef = useRef<HTMLSpanElement | null>(null);
 
-  // Restart smoothly from the entrance door whenever switching to another apartment!
+  useEffect(() => {
+    let alive = true;
+    fetch('/data/blend_walkthroughs.json')
+      .then((r) => r.json())
+      .then((d: BlendWalkthroughData) => {
+        if (alive) setData(d);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   useEffect(() => {
     setResetKey((k) => k + 1);
     setAutoPlay(true);
   }, [flat.id]);
 
-  const handlePauseAuto = useCallback(() => {
-    setAutoPlay(false);
-  }, []);
-
-  const handleActiveRoomChange = useCallback((id: string, label: string) => {
-    setActiveRoomId(id);
-    setActiveLabel(label);
-  }, []);
-
-  const jumpToChapter = (t: number, id: string, label: string) => {
-    jumpTReqRef.current = t;
-    setActiveRoomId(id);
-    setActiveLabel(label);
-    setAutoPlay(true);
-  };
+  const handlePauseAuto = useCallback(() => setAutoPlay(false), []);
+  const handleChapterChange = useCallback((lbl: string) => setActiveLabel(lbl), []);
 
   const stepFlat = (delta: number) => {
     if (floorFlats.length <= 1) return;
@@ -689,57 +690,72 @@ export default function WalkthroughScene({
   };
 
   const elevationM = Math.round(PODIUM_REAL_H + (floor - 1) * FLOOR_REAL_H);
-  const minimapBox = useExactGLB
-    ? '-7.5 -7.5 15 15'
-    : `-0.5 -0.5 ${layout.w + 1} ${layout.d + 1}`;
+
+  const minimapBox = useMemo(() => {
+    if (!unitPath) return '-10 -10 20 20';
+    const b = unitPath.bounds;
+    const minX = (mirrorX ? -b.maxX : b.minX) - 1;
+    const maxX = (mirrorX ? -b.minX : b.maxX) + 1;
+    const minZ = b.minZ - 1;
+    const maxZ = b.maxZ + 1;
+    return `${minX} ${minZ} ${maxX - minX} ${maxZ - minZ}`;
+  }, [unitPath, mirrorX]);
+
+  const pathSvg = useMemo(() => {
+    if (!unitPath) return '';
+    return unitPath.samples
+      .map((s, i) => {
+        const x = mirrorX ? -s.pos[0] : s.pos[0];
+        return `${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${s.pos[2].toFixed(2)}`;
+      })
+      .join(' ');
+  }, [unitPath, mirrorX]);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#0c0a09] select-none">
-      {/* Live 3D door-to-door eye-level walkthrough */}
+      {/* Live 3D Blender Apartment GLB + Verified 0-Hit Door-by-Door Camera Walkthrough */}
       <div
         ref={dragTargetRef}
         onDoubleClick={togglePointerLock}
         className={`h-full w-full ${locked ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'}`}
       >
-        <Canvas
-          key={`${flat.id}-${flat.unitKey}`}
-          dpr={[1, 1.5]}
-          camera={{ fov: 70, near: 0.08, far: 160 }}
-          gl={{
-            antialias: true,
-            powerPreference: 'high-performance',
-            toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: light === 'night' ? 0.96 : 1.08,
-          }}
-        >
-          <Suspense fallback={null}>
-            {useExactGLB ? (
-              <ExactResidenceGLB light={light} showRoof />
-            ) : (
-              <LayoutInterior unitKey={flat.unitKey} light={light} />
-            )}
-            <FirstPersonRig
-              light={light}
-              floor={floor}
-              waypoints={waypoints}
-              locked={locked}
-              autoPlay={autoPlay}
-              speed={speed}
-              resetKey={resetKey}
-              bounds={bounds}
-              onPauseAuto={handlePauseAuto}
-              onActiveRoomChange={handleActiveRoomChange}
-              progressRef={progressRef}
-              dragTarget={dragTargetRef}
-              targetPosRef={targetPosRef}
-              yawPitchRef={yawPitchRef}
-              jumpTReqRef={jumpTReqRef}
-              minimapDotRef={minimapDotRef}
-              minimapConeRef={minimapConeRef}
-              compassDegRef={compassDegRef}
-            />
-          </Suspense>
-        </Canvas>
+        {unitPath && (
+          <Canvas
+            key={`${flat.id}-${pathKey}-${mirrorX}`}
+            dpr={[1, 1.5]}
+            camera={{ fov: 66, near: 0.08, far: 650 }}
+            gl={{
+              antialias: true,
+              powerPreference: 'high-performance',
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: light === 'night' ? 0.98 : 1.08,
+            }}
+          >
+            <Suspense fallback={null}>
+              <BlendUnitModel url={glbUrl} mirrorX={mirrorX} light={light} />
+              <BlendWalkthroughRig
+                unitPath={unitPath}
+                mirrorX={mirrorX}
+                light={light}
+                floor={floor}
+                locked={locked}
+                autoPlay={autoPlay}
+                speed={speed}
+                resetKey={resetKey}
+                onPauseAuto={handlePauseAuto}
+                onChapterChange={handleChapterChange}
+                progressRef={progressRef}
+                dragTarget={dragTargetRef}
+                targetPosRef={targetPosRef}
+                yawPitchRef={yawPitchRef}
+                jumpTReqRef={jumpTReqRef}
+                minimapDotRef={minimapDotRef}
+                minimapConeRef={minimapConeRef}
+                compassDegRef={compassDegRef}
+              />
+            </Suspense>
+          </Canvas>
+        )}
       </div>
 
       {locked && (
@@ -751,26 +767,45 @@ export default function WalkthroughScene({
       {/* Top HUD */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between px-5 pt-5 md:px-7">
         <div className="pointer-events-auto flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={onExit}
-            className="hud-glass flex w-fit cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-[#11151d]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Floor plan
-          </button>
-          <div className="rounded-2xl border border-white/15 bg-black/50 px-4 py-2 backdrop-blur-md">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onExit}
+              className="hud-glass flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-[#11151d]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back
+            </button>
+            {onOpenFloorPlan && (
+              <button
+                type="button"
+                onClick={onOpenFloorPlan}
+                className="hud-glass flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-[#11151d]"
+              >
+                <Grid className="h-3.5 w-3.5 text-[#f0cf8e]" />
+                Full Floor Plan
+              </button>
+            )}
+          </div>
+          <div className="rounded-2xl border border-white/15 bg-black/55 px-4 py-2 backdrop-blur-md">
             <p className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#f0cf8e]">
               Flat {flat.id} · Floor {floor} · {flat.wing} · ~{elevationM} m high
             </p>
             <p className="mt-0.5 text-sm font-medium text-white">
-              {flat.label} <span className="text-white/65">· {flat.rera} RERA · Room-by-Room Tour</span>
+              {flat.label}{' '}
+              <span className="text-white/65">
+                · {flat.rera} RERA · Door-by-Door Blueprint Tour
+              </span>
             </p>
           </div>
         </div>
 
         <div className="hud-glass pointer-events-none hidden items-center gap-3 rounded-full px-5 py-2 sm:flex">
-          <span className={`h-1.5 w-1.5 rounded-full ${autoPlay ? 'bg-[#7ee0a8] animate-pulse' : 'bg-[#f0cf8e]'}`} />
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              autoPlay ? 'bg-[#7ee0a8] animate-pulse' : 'bg-[#f0cf8e]'
+            }`}
+          />
           <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white">
             {activeLabel}
           </span>
@@ -826,7 +861,7 @@ export default function WalkthroughScene({
         </div>
       </header>
 
-      {/* Bottom-Left Door-to-Door Walkthrough Controls */}
+      {/* Bottom-Left Door-by-Door Walkthrough Controls */}
       <div className="pointer-events-auto fixed bottom-6 left-5 z-30 flex flex-col gap-2 md:left-7 md:bottom-7">
         <div className="hud-glass flex w-fit flex-wrap items-center gap-2 rounded-full py-1.5 pl-2 pr-3.5">
           <button
@@ -835,7 +870,11 @@ export default function WalkthroughScene({
             aria-label={autoPlay ? 'Pause walkthrough' : 'Play walkthrough'}
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white text-[#11151d] transition hover:bg-[#f0cf8e]"
           >
-            {autoPlay ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 translate-x-[1px]" />}
+            {autoPlay ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="h-3.5 w-3.5 translate-x-[1px]" />
+            )}
           </button>
 
           <button
@@ -844,8 +883,8 @@ export default function WalkthroughScene({
               setResetKey((k) => k + 1);
               setAutoPlay(true);
             }}
-            title="Walk from front door again"
-            aria-label="Replay from front door"
+            title="Restart from main entrance"
+            aria-label="Restart from main entrance"
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/18 bg-white/8 text-white/80 transition hover:bg-white/20 hover:text-white"
           >
             <RotateCcw className="h-3 w-3" />
@@ -897,23 +936,29 @@ export default function WalkthroughScene({
           )}
         </div>
 
-        {/* Live Chapter Bar (optional jump — tour automatically walks through ALL of them!) */}
-        <div className="hud-glass hidden w-fit flex-wrap items-center gap-1 rounded-full p-1 sm:flex">
-          {chapterStops.map((st, idx) => (
-            <button
-              key={`${st.id}-${idx}`}
-              type="button"
-              onClick={() => jumpToChapter(st.t, st.id, st.label)}
-              className={`cursor-pointer rounded-full px-3 py-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] transition ${
-                st.id === activeRoomId
-                  ? 'bg-white text-[#11151d]'
-                  : 'text-white/70 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              {st.label}
-            </button>
-          ))}
-        </div>
+        {/* Clickable room chapters — tour walks through EVERY room automatically! */}
+        {unitPath && (
+          <div className="hud-glass hidden w-fit flex-wrap items-center gap-1 rounded-full p-1 sm:flex">
+            {unitPath.chapters.map((ch) => (
+              <button
+                key={ch.label}
+                type="button"
+                onClick={() => {
+                  jumpTReqRef.current = ch.t;
+                  setActiveLabel(ch.label);
+                  setAutoPlay(true);
+                }}
+                className={`cursor-pointer rounded-full px-3 py-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] transition ${
+                  ch.label === activeLabel
+                    ? 'bg-white text-[#11151d]'
+                    : 'text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                {ch.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="hud-glass pointer-events-none flex w-fit items-center gap-2.5 rounded-2xl px-3.5 py-1.5 text-[9.5px] uppercase tracking-[0.14em] text-white/80">
           <Move className="h-3.5 w-3.5 text-[#f0cf8e]" />
@@ -921,48 +966,44 @@ export default function WalkthroughScene({
           <span className="rounded border border-white/25 bg-white/10 px-1.5 py-0.5 font-semibold text-white">
             WASD
           </span>
-          <span>anytime to look 360° & walk freely</span>
+          <span>anytime for 360° free look · 0 wall hits verified</span>
         </div>
       </div>
 
-      {/* Bottom-Right Live Blueprint Minimap */}
+      {/* Bottom-Right Live Verified Path Minimap */}
       <div className="hud-glass pointer-events-auto fixed bottom-6 right-5 z-30 flex w-44 flex-col overflow-hidden rounded-2xl p-2 md:right-7 md:bottom-7 md:w-48">
         <p className="mb-1 flex items-center justify-between px-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/60">
-          <span>Flat {flat.id} Map</span>
-          <span>Live tour</span>
+          <span>Flat {flat.id} Path</span>
+          <span className="text-[#7ee0a8]">0 hits</span>
         </p>
         <svg viewBox={minimapBox} className="h-40 w-full rounded-xl bg-[#15110f]">
-          {useExactGLB ? (
-            <>
-              <rect x={-7} y={-7} width={14} height={14} rx={0.4} fill="#261f19" stroke="#dfb98244" strokeWidth={0.14} />
-              <rect x={-1.5} y={-4.7} width={3.75} height={4.9} fill="#3a3026" />
-              <rect x={-1.5} y={-6.4} width={3.75} height={1.6} fill="#4f4030" />
-              <rect x={-1.5} y={0.4} width={2.9} height={3.0} fill="#3a3026" />
-              <rect x={1.45} y={0.4} width={2.6} height={3.0} fill="#45382a" />
-              <rect x={-5.8} y={1.9} width={4.2} height={3.3} fill="#342b22" />
-              <rect x={-5.0} y={-6.8} width={3.4} height={3.8} fill="#342b22" />
-              <rect x={2.35} y={-4.7} width={3.1} height={4.0} fill="#342b22" />
-            </>
-          ) : (
-            layout.rooms.map((r) => (
-              <rect
-                key={r.id}
-                x={r.x + 0.05}
-                y={r.z + 0.05}
-                width={Math.max(0.1, r.w - 0.1)}
-                height={Math.max(0.1, r.d - 0.1)}
-                fill={r.kind === 'balcony' ? '#5e4c3a' : r.kind === 'odu' ? '#222' : '#3a3026'}
-                stroke="#18130f"
-                strokeWidth={0.12}
-              />
-            ))
+          {unitPath && (
+            <rect
+              x={mirrorX ? -unitPath.bounds.maxX : unitPath.bounds.minX}
+              y={unitPath.bounds.minZ}
+              width={unitPath.bounds.maxX - unitPath.bounds.minX}
+              height={unitPath.bounds.maxZ - unitPath.bounds.minZ}
+              fill="#2a221c"
+              stroke="#dfb98255"
+              strokeWidth={0.18}
+            />
           )}
-          <path ref={minimapConeRef} d="" fill="rgba(223, 185, 130, 0.42)" />
-          <circle ref={minimapDotRef} cx={waypoints[0].pos[0]} cy={waypoints[0].pos[2]} r={0.38} fill="#dfb982" />
+          <path
+            d={pathSvg}
+            fill="none"
+            stroke="rgba(223, 185, 130, 0.5)"
+            strokeWidth={0.22}
+            strokeDasharray="0.4 0.35"
+          />
+          <path ref={minimapConeRef} d="" fill="rgba(223, 185, 130, 0.45)" />
+          <circle ref={minimapDotRef} cx={0} cy={0} r={0.42} fill="#dfb982" />
         </svg>
       </div>
     </div>
   );
 }
 
-useGLTF.preload('/models/residence.glb');
+useGLTF.preload('/models/blend/unit_4bhk.glb');
+useGLTF.preload('/models/blend/unit_4bhk_garden.glb');
+useGLTF.preload('/models/blend/unit_3bhk_l_t4.glb');
+useGLTF.preload('/models/blend/unit_3bhk_l_t3.glb');

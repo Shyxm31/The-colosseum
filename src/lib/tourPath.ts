@@ -165,25 +165,26 @@ export function buildFloorOverviewCurve(floorBaseY: number): {
   lookCurve: THREE.CatmullRomCurve3;
   totalDurationSec: number;
 } {
+  const cz = 2.55; // exact scaled Tower E floor center Z
   const pts: THREE.Vector3[] = [];
   const looks: THREE.Vector3[] = [];
   const count = 8;
-  const rx = 12.6;
-  const rz = 11.4;
+  const rx = 13.0;
+  const rz = 12.0;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + 0.25;
     pts.push(
       new THREE.Vector3(
         Math.sin(a) * rx,
-        floorBaseY + 8.6 + Math.sin(a * 2) * 1.15,
-        Math.cos(a) * rz,
+        floorBaseY + 9.2 + Math.sin(a * 2) * 1.1,
+        cz + Math.cos(a) * rz,
       ),
     );
     looks.push(
       new THREE.Vector3(
-        Math.sin(a + 0.5) * 0.9,
+        Math.sin(a + 0.5) * 0.8,
         floorBaseY + 0.25,
-        Math.cos(a + 0.5) * 0.6,
+        cz + Math.cos(a + 0.5) * 0.5,
       ),
     );
   }

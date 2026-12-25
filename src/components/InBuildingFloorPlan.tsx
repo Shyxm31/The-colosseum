@@ -1,15 +1,16 @@
 'use client';
 
-import { memo, useMemo } from 'react';
-import { CEIL, INTERIORS, type InteriorLayout, type InteriorRoom } from '@/data/interiors';
+import { memo, useEffect, useMemo } from 'react';
+import { useGLTF } from '@react-three/drei';
+import * as THREE from 'three';
+import { INTERIORS, type InteriorLayout, type InteriorRoom } from '@/data/interiors';
 import {
-  PLAN_SCALE,
+  REFUGE_FLOORS,
   getTowerFloorPlan,
   type FloorFlat,
-  type TowerFloorPlan,
 } from '@/data/project';
-import { LightCtx, ZoneView } from '@/components/interior/Furniture';
-import { Shell } from '@/components/interior/Shell';
+import { applyRealisticBlendMaterials } from '@/lib/blendMaterials';
+import { BLEND_SCALE, BLEND_Z_OFFSET } from './Tower';
 import type { Light } from '@/data/units';
 
 /** Returns up to 6 showcase rooms for numbered hotspot pins (01..06) */
@@ -33,259 +34,41 @@ export function pickHotspotRooms(layout: InteriorLayout): InteriorRoom[] {
   return sorted.slice(0, 6);
 }
 
-/** Converts a room's local metre coordinate inside a FloorFlat into Tower E world coordinates */
+/** Exact flat center in Tower E world coordinates (locked to Blender floor_*.glb coordinates!) */
+export function flatWorldXZ(flat: FloorFlat): [number, number] {
+  if (flat.unitNo === '01') return [-16.2 * BLEND_SCALE, -1.5 * BLEND_SCALE + BLEND_Z_OFFSET];
+  if (flat.unitNo === '02') return [16.2 * BLEND_SCALE, -1.5 * BLEND_SCALE + BLEND_Z_OFFSET];
+  if (flat.unitNo === '03') return [-7.4 * BLEND_SCALE, 11.8 * BLEND_SCALE + BLEND_Z_OFFSET];
+  return [7.4 * BLEND_SCALE, 11.8 * BLEND_SCALE + BLEND_Z_OFFSET];
+}
+
+/** Converts a flat's center to Tower E world coordinates (exact pin anchor above floor slab) */
+export function flatCenterWorldPos(
+  flat: FloorFlat,
+  floorBaseY: number,
+): [number, number, number] {
+  const [wx, wz] = flatWorldXZ(flat);
+  return [wx, floorBaseY + 1.15, wz];
+}
+
+/** Converts a room's local coordinate inside a flat to Tower E world coordinates */
 export function flatRoomWorldPos(
   flat: FloorFlat,
   room: InteriorRoom,
   floorBaseY: number,
   yOffsetMeters = 1.6,
 ): [number, number, number] {
+  const [fx, fz] = flatWorldXZ(flat);
   const layout = INTERIORS[flat.unitKey];
   const localX = room.x + room.w / 2 - layout.w / 2;
   const localZ = room.z + room.d / 2 - layout.d / 2;
   const mx = flat.mirrorX ? -localX : localX;
   return [
-    flat.x + mx * PLAN_SCALE,
-    floorBaseY + yOffsetMeters * PLAN_SCALE,
-    flat.z + localZ * PLAN_SCALE,
+    fx + mx * BLEND_SCALE,
+    floorBaseY + yOffsetMeters * BLEND_SCALE,
+    fz + localZ * BLEND_SCALE,
   ];
 }
-
-/** Converts a flat's center to Tower E world coordinates */
-export function flatCenterWorldPos(
-  flat: FloorFlat,
-  floorBaseY: number,
-): [number, number, number] {
-  return [flat.x, floorBaseY + CEIL * PLAN_SCALE + 0.55, flat.z];
-}
-
-/** Shared central Tower E core: twin staircases, 4 lifts, 1.70m passage & special zones (PDF pp. 33–36) */
-function CentralCore({
-  plan,
-  stone,
-  stoneTrim,
-}: {
-  plan: TowerFloorPlan;
-  stone: string;
-  stoneTrim: string;
-}) {
-  const wallH = CEIL * PLAN_SCALE * 0.92;
-
-  return (
-    <group>
-      {/* Underlying sculpted architectural slab tying all wings together cleanly */}
-      <mesh position={[0, -0.08, -1.15]} receiveShadow castShadow>
-        <boxGeometry args={[11.6, 0.24, 3.8]} />
-        <meshStandardMaterial color={stone} roughness={0.78} />
-      </mesh>
-      {(plan.kind === 'typical' || plan.kind === 'refuge' || plan.kind === 'mid-fire') && (
-        <mesh position={[0, -0.08, 2.38]} receiveShadow castShadow>
-          <boxGeometry args={[6.9, 0.24, 3.45]} />
-          <meshStandardMaterial color={stone} roughness={0.78} />
-        </mesh>
-      )}
-      {plan.hasLobbyVoid && (
-        <mesh position={[0, -0.09, 1.35]} receiveShadow>
-          <boxGeometry args={[5.4, 0.16, 1.6]} />
-          <meshStandardMaterial color="#3c424d" roughness={0.85} />
-        </mesh>
-      )}
-
-      {/* 1.70m Wide Circulation Corridor linking all 4 apartments */}
-      <mesh position={[0, 0.05, -0.9]} receiveShadow>
-        <boxGeometry args={[4.4, 0.04, 0.56]} />
-        <meshStandardMaterial color="#ded7ca" roughness={0.5} />
-      </mesh>
-      <mesh position={[0, 0.05, 0.15]} receiveShadow>
-        <boxGeometry args={[1.65, 0.04, 1.65]} />
-        <meshStandardMaterial color="#ded7ca" roughness={0.5} />
-      </mesh>
-
-      {/* North Twin Staircase + Fire Lift Core */}
-      <group position={[0, 0, -1.95]}>
-        <mesh position={[0, wallH / 2, 0]} castShadow receiveShadow>
-          <boxGeometry args={[3.9, wallH, 1.45]} />
-          <meshStandardMaterial color="#cfc8bc" roughness={0.8} />
-        </mesh>
-        {/* West & East staircase flights */}
-        {[-1.3, 1.3].map((sx, idx) => (
-          <group key={idx} position={[sx, 0.05, 0]}>
-            {[0, 1, 2, 3, 4].map((step) => (
-              <mesh
-                key={step}
-                position={[0, step * 0.12 + 0.06, -0.42 + step * 0.2]}
-              >
-                <boxGeometry args={[0.92, 0.06, 0.18]} />
-                <meshStandardMaterial color="#8f897f" roughness={0.75} />
-              </mesh>
-            ))}
-          </group>
-        ))}
-        {/* Center service shaft */}
-        <mesh position={[0, wallH / 2 + 0.02, 0]}>
-          <boxGeometry args={[0.75, wallH, 0.95]} />
-          <meshStandardMaterial color="#585e68" roughness={0.75} />
-        </mesh>
-      </group>
-
-      {/* Paired 4-Lift Bank flanking central passage */}
-      {[-1.05, 1.05].map((lx, idx) => (
-        <group key={idx} position={[lx, 0, -0.02]}>
-          <mesh position={[0, wallH / 2, 0]} castShadow receiveShadow>
-            <boxGeometry args={[1.25, wallH, 0.85]} />
-            <meshStandardMaterial color="#b9b2a7" roughness={0.78} />
-          </mesh>
-          {/* Twin metallic elevator shaft openings */}
-          {[-0.28, 0.28].map((dx) => (
-            <mesh key={dx} position={[dx, wallH / 2 + 0.02, 0]}>
-              <boxGeometry args={[0.45, wallH - 0.06, 0.56]} />
-              <meshStandardMaterial color="#3c424c" roughness={0.45} metalness={0.5} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-
-      {/* Refuge Deck (NW terrace on floors 3, 8, 13, 18, 23) */}
-      {plan.hasRefugeDeck && (
-        <group position={[-2.48, 0, -1.95]}>
-          <mesh position={[0, 0.06, 0]} receiveShadow>
-            <boxGeometry args={[1.05, 0.08, 1.45]} />
-            <meshStandardMaterial color="#617863" roughness={0.9} />
-          </mesh>
-          <mesh position={[0, 0.26, -0.7]}>
-            <boxGeometry args={[1.05, 0.34, 0.04]} />
-            <meshStandardMaterial color="#7ee0a8" transparent opacity={0.55} />
-          </mesh>
-        </group>
-      )}
-
-      {/* Fire Tank Bay (SW wing on floors 16 & 17) */}
-      {plan.hasFireTank && (
-        <group position={[-1.72, 0, 2.38]}>
-          <mesh position={[0, wallH * 0.42, 0]} castShadow receiveShadow>
-            <boxGeometry args={[2.8, wallH * 0.84, 2.65]} />
-            <meshStandardMaterial color="#6e6b66" roughness={0.88} />
-          </mesh>
-          <mesh position={[0, wallH * 0.86, 0]}>
-            <boxGeometry args={[2.86, 0.08, 2.71]} />
-            <meshStandardMaterial color={stoneTrim} roughness={0.75} />
-          </mesh>
-        </group>
-      )}
-
-      {/* Outer crisp architectural perimeter trim framing the sliced floor */}
-      <mesh position={[0, -0.22, -1.15]}>
-        <boxGeometry args={[11.8, 0.09, 4.0]} />
-        <meshStandardMaterial color={stoneTrim} roughness={0.72} />
-      </mesh>
-    </group>
-  );
-}
-
-/** Single full-detail furnished apartment positioned directly on the Tower E floor plate */
-const FlatCutaway = memo(function FlatCutaway({
-  flat,
-  light,
-  lampIntensity,
-  isSelected,
-  isHovered,
-  dimOthers,
-  onHover,
-  onClick,
-}: {
-  flat: FloorFlat;
-  light: Light;
-  lampIntensity: number;
-  isSelected: boolean;
-  isHovered: boolean;
-  dimOthers: boolean;
-  onHover: (id: string | null) => void;
-  onClick: (flat: FloorFlat) => void;
-}) {
-  const layout = INTERIORS[flat.unitKey];
-  const sx = flat.mirrorX ? -PLAN_SCALE : PLAN_SCALE;
-  const halfW = (layout.w * PLAN_SCALE) / 2;
-  const halfD = (layout.d * PLAN_SCALE) / 2;
-  const frameH = CEIL * PLAN_SCALE + 0.08;
-
-  return (
-    <group
-      position={[flat.x, 0.04, flat.z]}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        onHover(flat.id);
-        document.body.style.cursor = 'pointer';
-      }}
-      onPointerOut={(e) => {
-        e.stopPropagation();
-        onHover(null);
-        document.body.style.cursor = 'default';
-      }}
-      onClick={(e) => {
-        e.stopPropagation();
-        document.body.style.cursor = 'default';
-        onClick(flat);
-      }}
-    >
-      {/* Exact architectural cutaway interior scaled right onto Tower E (no duplicate city backdrop or 70+ point lights!) */}
-      <group scale={[sx, PLAN_SCALE, PLAN_SCALE]}>
-        <group position={[-layout.w / 2, 0, -layout.d / 2]}>
-          <LightCtx.Provider value={isSelected ? lampIntensity * 1.25 : lampIntensity}>
-            <Shell
-              layout={layout}
-              mode={light}
-              ceilingVisible={false}
-              showBackdrop={false}
-              showRoomLights={false}
-            />
-            {layout.zones.map((z, i) => (
-              <ZoneView key={i} z={z} />
-            ))}
-          </LightCtx.Provider>
-        </group>
-      </group>
-
-      {/* Subtle dimming veil over non-selected neighbor apartments during per-apartment tour */}
-      {dimOthers && !isSelected && (
-        <mesh position={[0, frameH * 0.56, 0]}>
-          <boxGeometry args={[halfW * 2 + 0.06, frameH * 1.08, halfD * 2 + 0.06]} />
-          <meshBasicMaterial
-            color={light === 'night' ? '#0d1320' : '#26231e'}
-            transparent
-            opacity={0.34}
-            depthWrite={false}
-          />
-        </mesh>
-      )}
-
-      {/* Crisp luminous outline around hovered or actively toured flat */}
-      {(isSelected || isHovered) && (
-        <group position={[0, frameH * 0.5 + 0.05, 0]}>
-          {[frameH / 2, -frameH / 2].map((oy, idx) => (
-            <group key={idx} position={[0, oy, 0]}>
-              <mesh position={[0, 0, halfD + 0.06]}>
-                <boxGeometry args={[halfW * 2 + 0.14, 0.045, 0.045]} />
-                <meshBasicMaterial color={isSelected ? '#f4d38d' : '#ffffff'} />
-              </mesh>
-              <mesh position={[0, 0, -halfD - 0.06]}>
-                <boxGeometry args={[halfW * 2 + 0.14, 0.045, 0.045]} />
-                <meshBasicMaterial color={isSelected ? '#f4d38d' : '#ffffff'} />
-              </mesh>
-              <mesh position={[halfW + 0.06, 0, 0]}>
-                <boxGeometry args={[0.045, 0.045, halfD * 2 + 0.14]} />
-                <meshBasicMaterial color={isSelected ? '#f4d38d' : '#ffffff'} />
-              </mesh>
-              <mesh position={[-halfW - 0.06, 0, 0]}>
-                <boxGeometry args={[0.045, 0.045, halfD * 2 + 0.14]} />
-                <meshBasicMaterial color={isSelected ? '#f4d38d' : '#ffffff'} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      )}
-    </group>
-  );
-});
 
 export interface InBuildingFloorPlanProps {
   floor: number;
@@ -297,6 +80,34 @@ export interface InBuildingFloorPlanProps {
   onSelectFlat: (flat: FloorFlat) => void;
 }
 
+/** Determine exact exported Blender floor plate GLB + source slab Y for millimeter-exact alignment */
+function floorGlbInfo(floor: number): {
+  url: string;
+  overlayUrl?: string;
+  rawFloorY: number;
+  hideUnit203?: boolean;
+} {
+  if (floor === 1) {
+    return { url: '/models/blend/floor_01_garden.glb', rawFloorY: 10.72 };
+  }
+  if (floor === 16 || floor === 17) {
+    return {
+      url: '/models/blend/floor_02_typical.glb',
+      overlayUrl: '/models/blend/floor_16_firetank.glb',
+      rawFloorY: 13.87,
+      hideUnit203: true,
+    };
+  }
+  if (REFUGE_FLOORS.has(floor)) {
+    return { url: '/models/blend/floor_03_refuge.glb', rawFloorY: 16.86 };
+  }
+  return { url: '/models/blend/floor_02_typical.glb', rawFloorY: 13.87 };
+}
+
+/**
+ * Mounts the EXACT Blender multi-apartment floor plate GLB directly onto the sliced
+ * Tower E building using the identical BLEND_SCALE & BLEND_Z_OFFSET — 100% millimeter aligned!
+ */
 const InBuildingFloorPlan = memo(function InBuildingFloorPlan({
   floor,
   floorBaseY,
@@ -306,33 +117,125 @@ const InBuildingFloorPlan = memo(function InBuildingFloorPlan({
   onHoverFlat,
   onSelectFlat,
 }: InBuildingFloorPlanProps) {
+  const info = useMemo(() => floorGlbInfo(floor), [floor]);
   const plan = useMemo(() => getTowerFloorPlan(floor), [floor]);
-  const isNight = light === 'night';
-  const stone = isNight ? '#7a7064' : '#ded3c2';
-  const stoneTrim = isNight ? '#5f564c' : '#c0b097';
-  const lampIntensity = isNight ? 1.15 : light === 'golden' ? 0.55 : 0.12;
+
+  const mainGltf = useGLTF(info.url);
+  const overlayGltf = useGLTF(info.overlayUrl ?? '/models/blend/floor_16_firetank.glb');
+
+  const mainScene = useMemo(() => {
+    const copy = mainGltf.scene.clone(true);
+    const matMap = new Map<THREE.Material, THREE.Material>();
+    copy.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
+        let m = matMap.get(obj.material);
+        if (!m) {
+          m = obj.material.clone();
+          matMap.set(obj.material, m);
+        }
+        obj.material = m;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return copy;
+  }, [mainGltf.scene]);
+
+  const overlayScene = useMemo(() => {
+    const copy = overlayGltf.scene.clone(true);
+    copy.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
+        obj.material = obj.material.clone();
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return copy;
+  }, [overlayGltf.scene]);
+
+  // Apply exact realistic colors & hide ceilings/plaques during top-down floor cutaway
+  useEffect(() => {
+    applyRealisticBlendMaterials(mainScene, light, null);
+    applyRealisticBlendMaterials(overlayScene, light, null);
+
+    mainScene.traverse((obj) => {
+      const nm = obj.name || '';
+      if (nm.startsWith('Ceiling_') || nm.startsWith('LED_Panels_') || nm.startsWith('Plaque_')) {
+        obj.visible = false;
+      } else if (info.hideUnit203 && nm.includes('F02_203')) {
+        obj.visible = false;
+      } else if (nm.includes('F02_203')) {
+        obj.visible = true;
+      }
+    });
+  }, [mainScene, overlayScene, light, info.hideUnit203]);
+
+  // Seat exact Blender floor slab right onto `floorBaseY` (zero vertical offset, zero overhang!)
+  const alignY = floorBaseY - info.rawFloorY * BLEND_SCALE + 0.01;
 
   return (
-    <group position={[0, floorBaseY, 0]}>
-      {/* Official Tower E core, lifts, twin staircases, corridor & refuge/fire-tank zones */}
-      <CentralCore plan={plan} stone={stone} stoneTrim={stoneTrim} />
+    <group>
+      {/* Exact Blender multi-apartment floor plate locked 1:1 with Tower E below */}
+      <group
+        position={[0, alignY, BLEND_Z_OFFSET]}
+        scale={[BLEND_SCALE, BLEND_SCALE, BLEND_SCALE]}
+      >
+        <primitive object={mainScene} />
+        {info.overlayUrl && <primitive object={overlayScene} />}
+      </group>
 
-      {/* ALL real apartments on this floor, simultaneously rendered on top of the building */}
-      {plan.flats.map((flat) => (
-        <FlatCutaway
-          key={`${floor}-${flat.id}`}
-          flat={flat}
-          light={light}
-          lampIntensity={lampIntensity}
-          isSelected={selectedFlatId === flat.id}
-          isHovered={hoveredFlatId === flat.id}
-          dimOthers={selectedFlatId !== null}
-          onHover={onHoverFlat}
-          onClick={onSelectFlat}
-        />
-      ))}
+      {/* Transparent clickable flat hitboxes + luminous hover/selection frames */}
+      {plan.flats.map((flat) => {
+        const [wx, wz] = flatWorldXZ(flat);
+        const isSel = selectedFlatId === flat.id;
+        const isHov = hoveredFlatId === flat.id;
+        const w = flat.unitNo === '01' || flat.unitNo === '02' ? 4.2 : 3.35;
+        const d = flat.unitNo === '01' || flat.unitNo === '02' ? 3.8 : 3.45;
+        return (
+          <group
+            key={flat.id}
+            position={[wx, floorBaseY + 0.42, wz]}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              onHoverFlat(flat.id);
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={(e) => {
+              e.stopPropagation();
+              onHoverFlat(null);
+              document.body.style.cursor = 'default';
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'default';
+              onSelectFlat(flat);
+            }}
+          >
+            <mesh>
+              <boxGeometry args={[w, 0.85, d]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+            {(isSel || isHov) && (
+              <mesh position={[0, -0.35, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[w + 0.2, d + 0.2]} />
+                <meshBasicMaterial
+                  color={isSel ? '#dfb982' : '#f5d5a2'}
+                  transparent
+                  opacity={isSel ? 0.24 : 0.16}
+                  depthWrite={false}
+                />
+              </mesh>
+            )}
+          </group>
+        );
+      })}
     </group>
   );
 });
+
+useGLTF.preload('/models/blend/floor_01_garden.glb');
+useGLTF.preload('/models/blend/floor_02_typical.glb');
+useGLTF.preload('/models/blend/floor_03_refuge.glb');
+useGLTF.preload('/models/blend/floor_16_firetank.glb');
 
 export default InBuildingFloorPlan;

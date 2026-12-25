@@ -9,8 +9,8 @@ html,
 body {
   height: 100%;
   overflow: hidden;
-  background: #11151d;
-  color: #f7f4ee;
+  background: #0c0a09;
+  color: #f3ede2;
 }
 
 @layer components {
@@ -19,29 +19,29 @@ body {
   }
 
   .hud-glass {
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(18, 22, 29, 0.56);
-    backdrop-filter: blur(22px) saturate(1.35);
-    -webkit-backdrop-filter: blur(22px) saturate(1.35);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.36);
+    border: 1px solid #dfb98238;
+    background: #100d0bb8;
+    backdrop-filter: blur(20px) saturate(1.25);
+    -webkit-backdrop-filter: blur(20px) saturate(1.25);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
   }
 
   .hud-glass-soft {
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(24, 28, 36, 0.42);
-    backdrop-filter: blur(18px) saturate(1.25);
-    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    border: 1px solid #dfb98230;
+    background: #100d0b99;
+    backdrop-filter: blur(16px) saturate(1.2);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
   }
 
   .hud-pill-white {
-    background: #ffffff;
-    color: #11151d;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-    transition: background 180ms ease, transform 180ms ease;
+    background: #dfb982;
+    color: #0c0a09;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    transition: background 180ms ease, filter 180ms ease, transform 180ms ease;
   }
 
   .hud-pill-white:hover {
-    background: #f0eadc;
+    background: #ebd0a3;
   }
 
   .field {
@@ -78,7 +78,7 @@ body {
   background: transparent;
 }
 .hud-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(223, 185, 130, 0.32);
   border-radius: 999px;
 }
 

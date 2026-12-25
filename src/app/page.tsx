@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Compass,
   Footprints,
+  Grid,
   Info,
   MapPin,
   Pause,
@@ -57,6 +58,15 @@ const WalkthroughScene = dynamic(() => import('@/components/WalkthroughScene'), 
   ),
 });
 
+const FullFloorPlanView = dynamic(() => import('@/components/FullFloorPlanView'), {
+  ssr: false,
+  loading: () => (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d1015] text-xs uppercase tracking-[0.28em] text-white/60">
+      Loading Full Floor Plan…
+    </div>
+  ),
+});
+
 function dotColor(status: Availability) {
   if (status === 'Available') return 'bg-[#7ee0a8]';
   if (status === 'Reserved') return 'bg-[#f3c669]';
@@ -90,7 +100,8 @@ export default function Home() {
   const [activeStopId, setActiveStopId] = useState<string>('entrance');
   const [showDocket, setShowDocket] = useState(false);
 
-  // 180° Live Room modal & Blender Cycles 360° Walkthrough state
+  // Full Floor Plan (Blender Blueprint) & Verified Door-by-Door Walkthrough state
+  const [fullFloorPlanOpen, setFullFloorPlanOpen] = useState(false);
   const [walkthroughFlat, setWalkthroughFlat] = useState<FloorFlat | null>(null);
   const [liveRoomState, setLiveRoomState] = useState<{
     flat: FloorFlat;
@@ -235,7 +246,7 @@ export default function Home() {
       <div className="absolute inset-0">
         <Scene
           light={light}
-          active={!walkthroughFlat}
+          active={!walkthroughFlat && !fullFloorPlanOpen}
           sliceFloor={isCutaway ? cutawayFloor : null}
           selectedFloor={selectedFloor}
           hoveredFloor={hoveredFloor}
@@ -321,6 +332,14 @@ export default function Home() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setFullFloorPlanOpen(true)}
+            className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#f0cf8e] transition-all duration-200 hover:bg-white/10 hover:text-white"
+          >
+            <Grid className="h-3.5 w-3.5" />
+            Full plan
+          </button>
         </nav>
 
         <div className="pointer-events-auto flex items-center gap-2.5">
@@ -545,6 +564,14 @@ export default function Home() {
                 360° Walkthrough
               </button>
             )}
+
+            <button
+              onClick={() => setFullFloorPlanOpen(true)}
+              className="hud-glass flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-[#11151d]"
+            >
+              <Grid className="h-3.5 w-3.5 text-[#f0cf8e]" />
+              Full Floor Plan
+            </button>
           </div>
 
           <div className="rounded-2xl border border-white/12 bg-black/45 px-4 py-2.5 backdrop-blur-md">
@@ -739,7 +766,31 @@ export default function Home() {
         Krisala × Hiranandani · North Hinjawadi
       </div>
 
-      {/* Eye-level doorway-to-doorway room walkthrough for ANY apartment */}
+      {/* Full Floor Plan Viewer (Exact Blender multi-apartment blueprint + Floor 1–27 picker) */}
+      {fullFloorPlanOpen && (
+        <FullFloorPlanView
+          floor={cutawayFloor}
+          light={light}
+          onChangeFloor={(f) => {
+            setCutawayFloor(f);
+            setSelectedFloor(f);
+            setSelectedFlatId(null);
+          }}
+          onChangeLight={setLight}
+          onEnterWalkthrough={(flat) => {
+            setFullFloorPlanOpen(false);
+            setSelectedFlatId(flat.id);
+            setWalkthroughFlat(flat);
+          }}
+          onClose={() => setFullFloorPlanOpen(false)}
+          onBook={() => {
+            setFullFloorPlanOpen(false);
+            setBookingOpen(true);
+          }}
+        />
+      )}
+
+      {/* Eye-level verified 0-hit door-by-door room walkthrough for ANY apartment */}
       {walkthroughFlat && (
         <WalkthroughScene
           floor={cutawayFloor}
@@ -750,6 +801,10 @@ export default function Home() {
           onSwitchFlat={(nextFlat) => {
             setSelectedFlatId(nextFlat.id);
             setWalkthroughFlat(nextFlat);
+          }}
+          onOpenFloorPlan={() => {
+            setWalkthroughFlat(null);
+            setFullFloorPlanOpen(true);
           }}
           onExit={() => {
             setWalkthroughFlat(null);
