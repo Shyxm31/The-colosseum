@@ -9,8 +9,9 @@ import {
   useState,
 } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls, Stars } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls, PerformanceMonitor, Stars } from '@react-three/drei';
 import * as THREE from 'three';
+import { ShadowBakeTrigger, useIsMobileDevice } from '@/lib/devicePerf';
 import Tower, {
   FLOOR_H,
   PODIUM_H,
@@ -403,6 +404,11 @@ function OverlayProjector({
 }) {
   const { camera, size } = useThree();
   const vec = useMemo(() => new THREE.Vector3(), []);
+  const lastStateRef = useRef<Record<string, { x: number; y: number; v: boolean }>>({});
+
+  useEffect(() => {
+    lastStateRef.current = {};
+  }, [mode, sliceFloor, selectedFlatId]);
 
   useFrame(() => {
     if (mode === 'none') return;
@@ -413,14 +419,22 @@ function OverlayProjector({
       vec.set(pos[0], pos[1], pos[2]);
       vec.project(camera);
       const visible = vec.z >= -1 && vec.z <= 1;
+      const prev = lastStateRef.current[id];
       if (!visible) {
-        el.style.visibility = 'hidden';
+        if (!prev || prev.v) {
+          el.style.visibility = 'hidden';
+          lastStateRef.current[id] = { x: 0, y: 0, v: false };
+        }
         return;
       }
       const x = (vec.x * 0.5 + 0.5) * size.width;
       const y = (-vec.y * 0.5 + 0.5) * size.height;
+      if (prev && prev.v && Math.abs(prev.x - x) < 0.25 && Math.abs(prev.y - y) < 0.25) {
+        return;
+      }
       el.style.visibility = 'visible';
       el.style.transform = `translate(-50%, -50%) translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      lastStateRef.current[id] = { x, y, v: true };
     };
 
     if (mode === 'arrival') {
@@ -476,8 +490,14 @@ const Scene = memo(function Scene({
   tourProgressRef,
 }: SceneProps) {
   const L = LIGHTS[light];
+  const isMobile = useIsMobileDevice();
+  const [dpr, setDpr] = useState<[number, number]>([1, 1.5]);
   const pinElsRef = useRef<Record<string, HTMLElement | null>>({});
   const [hoveredRoomId, setHoveredRoomId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDpr(isMobile ? [1, 1.25] : [1, 1.5]);
+  }, [isMobile]);
 
   const plan = useMemo(
     () => (sliceFloor !== null ? getTowerFloorPlan(sliceFloor) : null),
@@ -512,10 +532,10 @@ const Scene = memo(function Scene({
     sliceFloor !== null ? PODIUM_H + (sliceFloor - 1) * FLOOR_H : 0;
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full touch-none">
       <Canvas
         shadows
-        dpr={[1, 1.5]}
+        dpr={dpr}
         camera={{ position: [5.0, 17.5, 56], fov: 40, near: 0.25, far: 300 }}
         gl={{
           antialias: true,
@@ -526,6 +546,11 @@ const Scene = memo(function Scene({
         }}
         frameloop={active ? 'always' : 'never'}
       >
+        <PerformanceMonitor
+          onDecline={() => setDpr([0.85, 1])}
+          onIncline={() => setDpr(isMobile ? [1, 1.25] : [1, 1.5])}
+        />
+        <ShadowBakeTrigger triggerKey={`${light}-${sliceFloor ?? 'full'}`} />
         <color attach="background" args={[L.bg]} />
         <fog attach="fog" args={[L.fog, 42, 132]} />
 

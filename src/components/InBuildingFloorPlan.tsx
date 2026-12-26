@@ -10,6 +10,7 @@ import {
   type FloorFlat,
 } from '@/data/project';
 import { applyRealisticBlendMaterials } from '@/lib/blendMaterials';
+import { disposeMergedGroup, mergeSceneByMaterial } from '@/lib/mergeSceneByMaterial';
 import { BLEND_SCALE, BLEND_Z_OFFSET } from './Tower';
 import type { Light } from '@/data/units';
 
@@ -104,6 +105,15 @@ function floorGlbInfo(floor: number): {
   return { url: '/models/blend/floor_02_typical.glb', rawFloorY: 13.87 };
 }
 
+function floorPlanBucket(obj: THREE.Mesh): string {
+  const nm = `${obj.name} ${obj.parent?.name ?? ''}`;
+  if (nm.includes('Ceiling_') || nm.includes('LED_Panels_') || nm.includes('Plaque_')) {
+    return 'hidden';
+  }
+  if (nm.includes('F02_203')) return 'f203';
+  return 'main';
+}
+
 /**
  * Mounts the EXACT Blender multi-apartment floor plate GLB directly onto the sliced
  * Tower E building using the identical BLEND_SCALE & BLEND_Z_OFFSET — 100% millimeter aligned!
@@ -123,35 +133,32 @@ const InBuildingFloorPlan = memo(function InBuildingFloorPlan({
   const mainGltf = useGLTF(info.url);
   const overlayGltf = useGLTF(info.overlayUrl ?? '/models/blend/floor_16_firetank.glb');
 
-  const mainScene = useMemo(() => {
-    const copy = mainGltf.scene.clone(true);
-    const matMap = new Map<THREE.Material, THREE.Material>();
-    copy.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-        let m = matMap.get(obj.material);
-        if (!m) {
-          m = obj.material.clone();
-          matMap.set(obj.material, m);
-        }
-        obj.material = m;
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    return copy;
-  }, [mainGltf.scene]);
+  const mainScene = useMemo(
+    () =>
+      mergeSceneByMaterial(mainGltf.scene, {
+        getBucket: floorPlanBucket,
+        getCastShadow: (obj) => floorPlanBucket(obj) !== 'hidden',
+        getReceiveShadow: () => true,
+      }),
+    [mainGltf.scene],
+  );
 
-  const overlayScene = useMemo(() => {
-    const copy = overlayGltf.scene.clone(true);
-    copy.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-        obj.material = obj.material.clone();
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    return copy;
-  }, [overlayGltf.scene]);
+  const overlayScene = useMemo(
+    () =>
+      mergeSceneByMaterial(overlayGltf.scene, {
+        getBucket: () => 'overlay',
+        getCastShadow: () => true,
+        getReceiveShadow: () => true,
+      }),
+    [overlayGltf.scene],
+  );
+
+  useEffect(() => {
+    return () => {
+      disposeMergedGroup(mainScene);
+      disposeMergedGroup(overlayScene);
+    };
+  }, [mainScene, overlayScene]);
 
   // Apply exact realistic colors & hide ceilings/plaques during top-down floor cutaway
   useEffect(() => {
@@ -159,12 +166,13 @@ const InBuildingFloorPlan = memo(function InBuildingFloorPlan({
     applyRealisticBlendMaterials(overlayScene, light, null);
 
     mainScene.traverse((obj) => {
-      const nm = obj.name || '';
-      if (nm.startsWith('Ceiling_') || nm.startsWith('LED_Panels_') || nm.startsWith('Plaque_')) {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const b = obj.userData.bucket;
+      if (b === 'hidden') {
         obj.visible = false;
-      } else if (info.hideUnit203 && nm.includes('F02_203')) {
-        obj.visible = false;
-      } else if (nm.includes('F02_203')) {
+      } else if (b === 'f203') {
+        obj.visible = !info.hideUnit203;
+      } else {
         obj.visible = true;
       }
     });

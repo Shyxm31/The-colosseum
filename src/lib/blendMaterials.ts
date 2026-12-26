@@ -104,12 +104,14 @@ function getSharedTex(kind: 'travertine' | 'grass' | 'pavers' | 'concrete'): THR
   if (typeof window === 'undefined') return null;
   if (!_texCache) {
     const loader = new THREE.TextureLoader();
+    const isCoarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const aniso = isCoarse ? 2 : 4;
     const load = (url: string, rx: number, ry: number) => {
       const t = loader.load(url);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(rx, ry);
       t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = 4;
+      t.anisotropy = aniso;
       return t;
     };
     _texCache = {
@@ -125,6 +127,7 @@ function getSharedTex(kind: 'travertine' | 'grass' | 'pavers' | 'concrete'): THR
 /**
  * Applies realistic architectural colors, roughness, metalness, lighting-mode emissive,
  * optional textures, and optional slice clipping plane to any Blender-exported GLB scene.
+ * Avoids unnecessary mat.needsUpdate = true calls that trigger expensive mobile GLSL recompiles.
  */
 export function applyRealisticBlendMaterials(
   root: THREE.Object3D,
@@ -141,23 +144,29 @@ export function applyRealisticBlendMaterials(
 
     const rawName = (mat.name || '').split('.')[0];
     const preset = BLEND_PALETTE[rawName];
+    let needsShaderUpdate = false;
 
     if (preset) {
       mat.color.set(preset.color);
       mat.roughness = preset.roughness;
       mat.metalness = preset.metalness ?? 0;
       if (preset.transparent) {
-        mat.transparent = true;
+        if (!mat.transparent) {
+          mat.transparent = true;
+          needsShaderUpdate = true;
+        }
         mat.opacity = preset.opacity ?? 0.5;
         mat.depthWrite = false;
       }
-      if (preset.doubleSide) {
+      if (preset.doubleSide && mat.side !== THREE.DoubleSide) {
         mat.side = THREE.DoubleSide;
+        needsShaderUpdate = true;
       }
       if (preset.tex) {
         const tex = getSharedTex(preset.tex);
-        if (tex) {
+        if (tex && mat.map !== tex) {
           mat.map = tex;
+          needsShaderUpdate = true;
         }
       }
       if (preset.emissive) {
@@ -174,11 +183,18 @@ export function applyRealisticBlendMaterials(
       }
     }
 
-    if (clipPlane) {
+    const hadClip = Boolean(mat.clippingPlanes && mat.clippingPlanes.length > 0);
+    const hasClip = Boolean(clipPlane);
+    if (hasClip && clipPlane) {
       mat.clippingPlanes = [clipPlane];
-    } else if (mat.clippingPlanes && mat.clippingPlanes.length > 0) {
+      if (!hadClip) needsShaderUpdate = true;
+    } else if (hadClip) {
       mat.clippingPlanes = null;
+      needsShaderUpdate = true;
     }
-    mat.needsUpdate = true;
+
+    if (needsShaderUpdate) {
+      mat.needsUpdate = true;
+    }
   });
 }

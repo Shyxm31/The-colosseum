@@ -2,7 +2,7 @@
 
 import { ComponentRef, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, useGLTF } from '@react-three/drei';
+import { OrbitControls, PerformanceMonitor, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   Footprints,
   Grid,
   Layers,
+  X,
 } from 'lucide-react';
 import {
   REFUGE_FLOORS,
@@ -21,6 +22,8 @@ import {
 } from '@/data/project';
 import type { LightingMode } from '@/data/interiors';
 import { applyRealisticBlendMaterials } from '@/lib/blendMaterials';
+import { disposeMergedGroup, mergeSceneByMaterial } from '@/lib/mergeSceneByMaterial';
+import { ShadowBakeTrigger, useIsMobileDevice } from '@/lib/devicePerf';
 
 export interface FullFloorPlanViewProps {
   floor: number;
@@ -83,6 +86,13 @@ function focusCenterForFlat(flat: FloorFlat, floorY: number): [number, number, n
   return [7.4, floorY + 0.8, 11.8];
 }
 
+function floorPlateBucket(obj: THREE.Mesh): string {
+  const nm = `${obj.name} ${obj.parent?.name ?? ''}`;
+  if (nm.includes('Ceiling_') || nm.includes('LED_Panels_')) return 'ceiling';
+  if (nm.includes('F02_203')) return 'f203';
+  return 'main';
+}
+
 function FloorPlateScene({
   url,
   overlayUrl,
@@ -99,38 +109,47 @@ function FloorPlateScene({
   const main = useGLTF(url);
   const overlay = useGLTF(overlayUrl ?? '/models/blend/floor_16_firetank.glb');
 
-  const mainClone = useMemo(() => {
-    const c = main.scene.clone(true);
-    const matMap = new Map<THREE.Material, THREE.Material>();
-    c.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-        let m = matMap.get(obj.material);
-        if (!m) {
-          m = obj.material.clone();
-          matMap.set(obj.material, m);
-        }
-        obj.material = m;
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    return c;
-  }, [main.scene]);
+  const mainClone = useMemo(
+    () =>
+      mergeSceneByMaterial(main.scene, {
+        getBucket: floorPlateBucket,
+        getCastShadow: (obj) => floorPlateBucket(obj) !== 'ceiling',
+        getReceiveShadow: () => true,
+      }),
+    [main.scene],
+  );
+
+  const overlayClone = useMemo(
+    () =>
+      mergeSceneByMaterial(overlay.scene, {
+        getBucket: () => 'overlay',
+        getCastShadow: () => true,
+        getReceiveShadow: () => true,
+      }),
+    [overlay.scene],
+  );
+
+  useEffect(() => {
+    return () => {
+      disposeMergedGroup(mainClone);
+      disposeMergedGroup(overlayClone);
+    };
+  }, [mainClone, overlayClone]);
 
   useEffect(() => {
     applyRealisticBlendMaterials(mainClone, light, null);
-    if (overlayUrl) applyRealisticBlendMaterials(overlay.scene, light, null);
-  }, [mainClone, overlay.scene, overlayUrl, light]);
+    if (overlayUrl) applyRealisticBlendMaterials(overlayClone, light, null);
+  }, [mainClone, overlayClone, overlayUrl, light]);
 
   useEffect(() => {
     mainClone.traverse((obj) => {
-      const nm = obj.name || '';
-      if (nm.startsWith('Ceiling_') || nm.startsWith('LED_Panels_')) {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const b = obj.userData.bucket;
+      if (b === 'ceiling') {
         obj.visible = showCeilings;
-      }
-      if (hideUnit203 && nm.includes('F02_203')) {
-        obj.visible = false;
-      } else if (nm.includes('F02_203') && !nm.startsWith('Ceiling_') && !nm.startsWith('LED_Panels_')) {
+      } else if (b === 'f203') {
+        obj.visible = !hideUnit203;
+      } else {
         obj.visible = true;
       }
     });
@@ -139,7 +158,7 @@ function FloorPlateScene({
   return (
     <group>
       <primitive object={mainClone} />
-      {overlayUrl && <primitive object={overlay.scene} />}
+      {overlayUrl && <primitive object={overlayClone} />}
     </group>
   );
 }
@@ -264,6 +283,13 @@ export default function FullFloorPlanView({
   const [showCeilings, setShowCeilings] = useState(false);
   const [focusedFlatId, setFocusedFlatId] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState(0);
+  const [mobileFloorsOpen, setMobileFloorsOpen] = useState(false);
+  const isMobile = useIsMobileDevice();
+  const [dpr, setDpr] = useState<[number, number]>([1, 1.5]);
+
+  useEffect(() => {
+    setDpr(isMobile ? [1, 1.25] : [1, 1.5]);
+  }, [isMobile]);
 
   const spec = useMemo(() => floorGlbSpec(floor), [floor]);
   const plan = useMemo(() => getTowerFloorPlan(floor), [floor]);
@@ -293,11 +319,11 @@ export default function FullFloorPlanView({
   const isGolden = light === 'golden';
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0d1015] select-none">
+    <div className="fixed inset-0 z-50 touch-none bg-[#0d1015] select-none">
       {/* Live Full-Scale Blender Floor Plan 3D Canvas */}
       <Canvas
         shadows
-        dpr={[1, 1.5]}
+        dpr={dpr}
         camera={{ fov: 44, near: 0.25, far: 250, position: [0, spec.floorY + 52, 2.81] }}
         gl={{
           antialias: true,
@@ -306,6 +332,11 @@ export default function FullFloorPlanView({
           toneMappingExposure: isNight ? 0.96 : 1.1,
         }}
       >
+        <PerformanceMonitor
+          onDecline={() => setDpr([0.85, 1])}
+          onIncline={() => setDpr(isMobile ? [1, 1.25] : [1, 1.5])}
+        />
+        <ShadowBakeTrigger triggerKey={`${light}-${floor}-${showCeilings}`} />
         <color attach="background" args={[isNight ? '#0a1324' : isGolden ? '#1a1510' : '#262b30']} />
         <ambientLight intensity={isNight ? 0.35 : 0.65} />
         <hemisphereLight
@@ -438,11 +469,35 @@ export default function FullFloorPlanView({
         </div>
       </header>
 
+      {/* Mobile Floor Picker Toggle Button */}
+      <button
+        type="button"
+        onClick={() => setMobileFloorsOpen(true)}
+        className="hud-glass pointer-events-auto fixed right-4 top-20 z-30 flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#f0cf8e] md:hidden"
+      >
+        <Layers className="h-3.5 w-3.5" />
+        Floor {floor}
+      </button>
+
       {/* Right-Hand Floor Picker (ALL 27 floors!) */}
-      <aside className="hud-glass hud-scroll pointer-events-auto fixed right-5 top-28 z-30 flex max-h-[calc(100dvh-160px)] w-52 flex-col overflow-y-auto rounded-2xl p-2.5 md:right-7">
-        <p className="px-2 pb-1.5 text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#f0cf8e]">
-          Choose Floor (1–27)
-        </p>
+      <aside
+        className={`hud-glass hud-scroll pointer-events-auto fixed right-5 top-28 z-40 flex max-h-[calc(100dvh-160px)] w-52 flex-col overflow-y-auto rounded-2xl p-2.5 md:right-7 md:z-30 md:flex ${
+          mobileFloorsOpen ? 'flex' : 'hidden'
+        }`}
+      >
+        <div className="flex items-center justify-between px-2 pb-1.5">
+          <p className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-[#f0cf8e]">
+            Choose Floor (1–27)
+          </p>
+          <button
+            type="button"
+            onClick={() => setMobileFloorsOpen(false)}
+            aria-label="Close floor picker"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-white/70 hover:bg-white/15 md:hidden"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
         <div className="flex flex-col gap-0.5">
           {Array.from({ length: TOTAL_FLOORS }, (_, idx) => TOTAL_FLOORS - idx).map((fl) => {
             const isSel = fl === floor;
@@ -460,7 +515,10 @@ export default function FullFloorPlanView({
               <button
                 key={fl}
                 type="button"
-                onClick={() => onChangeFloor(fl)}
+                onClick={() => {
+                  onChangeFloor(fl);
+                  setMobileFloorsOpen(false);
+                }}
                 className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
                   isSel
                     ? 'bg-white font-semibold text-[#11151d]'
@@ -482,14 +540,14 @@ export default function FullFloorPlanView({
       </aside>
 
       {/* Bottom Apartment Cards — Focus Plan OR Enter Door-by-Door Walkthrough! */}
-      <div className="pointer-events-auto fixed bottom-6 left-5 z-30 flex max-w-[calc(100vw-16rem)] flex-col gap-2 md:left-7 md:bottom-7">
-        <div className="flex flex-wrap items-stretch gap-2.5">
+      <div className="pointer-events-auto fixed bottom-4 left-4 right-4 z-30 flex flex-col gap-2 md:bottom-7 md:left-7 md:right-auto md:max-w-[calc(100vw-16rem)]">
+        <div className="flex items-stretch gap-2 overflow-x-auto pb-1 md:flex-wrap md:gap-2.5 md:overflow-visible md:pb-0">
           {plan.flats.map((flat) => {
             const isSel = focusedFlatId === flat.id;
             return (
               <div
                 key={flat.id}
-                className={`hud-glass flex min-w-[205px] flex-col gap-2 rounded-2xl p-3 transition ${
+                className={`hud-glass flex min-w-[180px] shrink-0 flex-col gap-2 rounded-2xl p-3 transition md:min-w-[205px] ${
                   isSel ? 'border-[#f0cf8e] ring-1 ring-[#f0cf8e]/50' : ''
                 }`}
               >
@@ -527,7 +585,7 @@ export default function FullFloorPlanView({
           })}
         </div>
 
-        <div className="pointer-events-none flex w-fit items-center gap-2 rounded-full border border-white/14 bg-black/45 px-3.5 py-1 text-[9.5px] uppercase tracking-[0.16em] text-white/75 backdrop-blur-md">
+        <div className="pointer-events-none hidden w-fit items-center gap-2 rounded-full border border-white/14 bg-black/45 px-3.5 py-1 text-[9.5px] uppercase tracking-[0.16em] text-white/75 backdrop-blur-md sm:flex">
           <Compass className="h-3.5 w-3.5 text-[#f0cf8e]" />
           <span>Drag to orbit · Scroll to zoom · Click Walk In for verified door-by-door tour</span>
         </div>
@@ -535,8 +593,3 @@ export default function FullFloorPlanView({
     </div>
   );
 }
-
-useGLTF.preload('/models/blend/floor_01_garden.glb');
-useGLTF.preload('/models/blend/floor_02_typical.glb');
-useGLTF.preload('/models/blend/floor_03_refuge.glb');
-useGLTF.preload('/models/blend/floor_16_firetank.glb');

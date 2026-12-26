@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { TOTAL_FLOORS } from '@/data/project';
 import type { Light } from '@/data/units';
 import { applyRealisticBlendMaterials } from '@/lib/blendMaterials';
+import { disposeMergedGroup, mergeSceneByMaterial } from '@/lib/mergeSceneByMaterial';
 
 export const FLOOR_H = 0.86;
 // Exact scale factor mapping colosseum_tower_e.blend (3.15m floor height) -> FLOOR_H (0.86)
@@ -42,25 +43,45 @@ export interface TowerProps {
   sliceFloor?: number | null;
 }
 
-function cloneWithOwnMaterials(source: THREE.Object3D, castShadow = true): THREE.Object3D {
-  const copy = source.clone(true);
-  const matMap = new Map<THREE.Material, THREE.Material>();
-  copy.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-      let m = matMap.get(obj.material);
-      if (!m) {
-        m = obj.material.clone();
-        matMap.set(obj.material, m);
-      }
-      obj.material = m;
-      obj.receiveShadow = true;
-      obj.castShadow =
-        castShadow &&
-        !obj.name.toLowerCase().includes('ground') &&
-        !obj.name.toLowerCase().includes('hill');
-    }
-  });
-  return copy;
+function objFullName(obj: THREE.Object3D): string {
+  return `${obj.name} ${obj.parent?.name ?? ''}`;
+}
+
+/** True only for township meshes that sit outside or flat on the ground and never need to cast shadows */
+function shouldTownshipCastShadow(obj: THREE.Mesh): boolean {
+  const nm = objFullName(obj).toLowerCase();
+  if (
+    nm.includes('ground') ||
+    nm.includes('hill') ||
+    nm.includes('forest') ||
+    nm.includes('lake') ||
+    nm.includes('road') ||
+    nm.includes('courtyard') ||
+    nm.includes('pool')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Classifies Floor 1–3 meshes: exterior-visible shell/terraces vs hidden enclosed interior furniture */
+function floorExteriorBucket(obj: THREE.Mesh): string {
+  const nm = objFullName(obj);
+  if (nm.includes('Plaque_')) return 'plaque';
+  if (
+    nm.includes('Walls_') ||
+    nm.includes('Floors_') ||
+    nm.includes('Frames_') ||
+    nm.includes('Doors_') ||
+    nm.includes('Glass_') ||
+    nm.includes('Ceiling_') ||
+    nm.includes('Refuge_Area') ||
+    nm.includes('_plant_') ||
+    nm.includes('_balcony_set_')
+  ) {
+    return 'ext';
+  }
+  return 'int';
 }
 
 /** Crisp champagne-gold floor highlight band locked snugly onto Tower E's exact scaled footprint */
@@ -146,11 +167,62 @@ const Tower = memo(function Tower({
   const isSliced = sliceFloor !== null;
   const activeHighlight = hoveredFloor ?? selectedFloor;
 
-  const shellScene = useMemo(() => cloneWithOwnMaterials(shellGltf.scene, true), [shellGltf.scene]);
-  const contextScene = useMemo(() => cloneWithOwnMaterials(contextGltf.scene, true), [contextGltf.scene]);
-  const f1Scene = useMemo(() => cloneWithOwnMaterials(f1Gltf.scene, true), [f1Gltf.scene]);
-  const f2Scene = useMemo(() => cloneWithOwnMaterials(f2Gltf.scene, true), [f2Gltf.scene]);
-  const f3Scene = useMemo(() => cloneWithOwnMaterials(f3Gltf.scene, true), [f3Gltf.scene]);
+  const shellScene = useMemo(
+    () =>
+      mergeSceneByMaterial(shellGltf.scene, {
+        getBucket: () => 'shell',
+        getCastShadow: () => true,
+        getReceiveShadow: () => true,
+      }),
+    [shellGltf.scene],
+  );
+  const contextScene = useMemo(
+    () =>
+      mergeSceneByMaterial(contextGltf.scene, {
+        getBucket: (obj) => (shouldTownshipCastShadow(obj) ? 'ctx_cast' : 'ctx_nocast'),
+        getCastShadow: shouldTownshipCastShadow,
+        getReceiveShadow: () => true,
+      }),
+    [contextGltf.scene],
+  );
+  const f1Scene = useMemo(
+    () =>
+      mergeSceneByMaterial(f1Gltf.scene, {
+        getBucket: floorExteriorBucket,
+        getCastShadow: (obj) => floorExteriorBucket(obj) === 'ext',
+        getReceiveShadow: () => true,
+      }),
+    [f1Gltf.scene],
+  );
+  const f2Scene = useMemo(
+    () =>
+      mergeSceneByMaterial(f2Gltf.scene, {
+        getBucket: floorExteriorBucket,
+        getCastShadow: (obj) => floorExteriorBucket(obj) === 'ext',
+        getReceiveShadow: () => true,
+      }),
+    [f2Gltf.scene],
+  );
+  const f3Scene = useMemo(
+    () =>
+      mergeSceneByMaterial(f3Gltf.scene, {
+        getBucket: floorExteriorBucket,
+        getCastShadow: (obj) => floorExteriorBucket(obj) === 'ext',
+        getReceiveShadow: () => true,
+      }),
+    [f3Gltf.scene],
+  );
+
+  // Dispose merged geometries & cloned materials on unmount to free mobile GPU VRAM
+  useEffect(() => {
+    return () => {
+      disposeMergedGroup(shellScene);
+      disposeMergedGroup(contextScene);
+      disposeMergedGroup(f1Scene);
+      disposeMergedGroup(f2Scene);
+      disposeMergedGroup(f3Scene);
+    };
+  }, [shellScene, contextScene, f1Scene, f2Scene, f3Scene]);
 
   // Slice Tower E cleanly at the EXACT Floor slab Y (zero gap, zero poking edges!)
   const clipPlane = useMemo(() => {
@@ -168,7 +240,10 @@ const Tower = memo(function Tower({
 
     [f1Scene, f2Scene, f3Scene].forEach((s) => {
       s.traverse((obj) => {
-        if (obj.name.startsWith('Plaque_')) obj.visible = false;
+        if (obj instanceof THREE.Mesh) {
+          // Only exterior-visible shell/terraces render in tower view; hidden sofas/beds are skipped
+          obj.visible = obj.userData.bucket === 'ext';
+        }
       });
     });
   }, [contextScene, shellScene, f1Scene, f2Scene, f3Scene, light, clipPlane]);

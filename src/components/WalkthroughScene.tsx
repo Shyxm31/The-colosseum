@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
+import { PerformanceMonitor, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   ArrowLeft,
@@ -18,6 +18,8 @@ import {
 import type { LightingMode, UnitKey } from '@/data/interiors';
 import type { FloorFlat } from '@/data/project';
 import { applyRealisticBlendMaterials } from '@/lib/blendMaterials';
+import { disposeMergedGroup, mergeSceneByMaterial } from '@/lib/mergeSceneByMaterial';
+import { useIsMobileDevice } from '@/lib/devicePerf';
 
 const FLOOR_REAL_H = 3.15;
 const PODIUM_REAL_H = 5.2;
@@ -64,25 +66,40 @@ export function ExactResidenceGLB({
   showRoof?: boolean;
 }) {
   const { scene } = useGLTF('/models/residence.glb');
-  const cloned = useMemo(() => {
-    const copy = scene.clone(true);
-    copy.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    return copy;
-  }, [scene]);
+  const batched = useMemo(
+    () =>
+      mergeSceneByMaterial(scene, {
+        getBucket: (obj) => {
+          let cur: THREE.Object3D | null = obj;
+          while (cur) {
+            if (cur.name === 'Roof') return 'roof';
+            cur = cur.parent;
+          }
+          return 'main';
+        },
+        getCastShadow: () => false,
+        getReceiveShadow: () => true,
+      }),
+    [scene],
+  );
 
   useEffect(() => {
-    const roof = cloned.getObjectByName('Roof');
-    if (roof) roof.visible = showRoof;
-    cloned.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+    return () => disposeMergedGroup(batched);
+  }, [batched]);
+
+  useEffect(() => {
+    batched.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj.userData.bucket === 'roof') {
+        obj.visible = showRoof;
+      }
+      if (obj.material instanceof THREE.MeshStandardMaterial) {
         const nm = (obj.material.name || '').split('.')[0];
         if (nm === 'glass') {
-          obj.material.transparent = true;
+          if (!obj.material.transparent) {
+            obj.material.transparent = true;
+            obj.material.needsUpdate = true;
+          }
           obj.material.opacity = 0.22;
           obj.material.depthWrite = false;
         } else if (nm === 'cove' || nm === 'head') {
@@ -91,9 +108,9 @@ export function ExactResidenceGLB({
         }
       }
     });
-  }, [cloned, light, showRoof]);
+  }, [batched, light, showRoof]);
 
-  return <primitive object={cloned} />;
+  return <primitive object={batched} />;
 }
 
 interface BlendSample {
@@ -219,27 +236,23 @@ function RealBalconyTownshipView({
   light: LightingMode;
 }) {
   const { scene } = useGLTF('/models/blend/township_context.glb');
-  const cloned = useMemo(() => {
-    const copy = scene.clone(true);
-    const matMap = new Map<THREE.Material, THREE.Material>();
-    copy.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-        let m = matMap.get(obj.material);
-        if (!m) {
-          m = obj.material.clone();
-          matMap.set(obj.material, m);
-        }
-        obj.material = m;
-        obj.receiveShadow = true;
-        obj.castShadow = false;
-      }
-    });
-    return copy;
-  }, [scene]);
+  const batched = useMemo(
+    () =>
+      mergeSceneByMaterial(scene, {
+        getBucket: () => 'township',
+        getCastShadow: () => false,
+        getReceiveShadow: () => false,
+      }),
+    [scene],
+  );
 
   useEffect(() => {
-    applyRealisticBlendMaterials(cloned, light, null);
-  }, [cloned, light]);
+    return () => disposeMergedGroup(batched);
+  }, [batched]);
+
+  useEffect(() => {
+    applyRealisticBlendMaterials(batched, light, null);
+  }, [batched, light]);
 
   // Exact metric shift so Floor 1 sits right at treetop/garden level and Floor 27 overlooks the entire 105-acre township!
   const realFloorY = 10.72 + (floor - 1) * FLOOR_REAL_H;
@@ -247,7 +260,7 @@ function RealBalconyTownshipView({
 
   return (
     <group position={[0, offsetY, 0]}>
-      <primitive object={cloned} />
+      <primitive object={batched} />
     </group>
   );
 }
@@ -264,31 +277,27 @@ function BlendUnitModel({
 }) {
   const { scene } = useGLTF(url);
 
-  const cloned = useMemo(() => {
-    const copy = scene.clone(true);
-    const matMap = new Map<THREE.Material, THREE.Material>();
-    copy.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-        let m = matMap.get(obj.material);
-        if (!m) {
-          m = obj.material.clone();
-          matMap.set(obj.material, m);
-        }
-        obj.material = m;
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-    return copy;
-  }, [scene]);
+  const batched = useMemo(
+    () =>
+      mergeSceneByMaterial(scene, {
+        getBucket: () => 'unit',
+        getCastShadow: () => false,
+        getReceiveShadow: () => false,
+      }),
+    [scene],
+  );
 
   useEffect(() => {
-    applyRealisticBlendMaterials(cloned, light, null);
-  }, [cloned, light]);
+    return () => disposeMergedGroup(batched);
+  }, [batched]);
+
+  useEffect(() => {
+    applyRealisticBlendMaterials(batched, light, null);
+  }, [batched, light]);
 
   return (
     <group scale={[mirrorX ? -1 : 1, 1, 1]}>
-      <primitive object={cloned} />
+      <primitive object={batched} />
     </group>
   );
 }
@@ -338,8 +347,10 @@ function BlendWalkthroughRig({
   const lastChapter = useRef('');
   const keys = useRef<Set<string>>(new Set());
   const dragging = useRef(false);
+  const activePtrId = useRef<number | null>(null);
   const lastPtr = useRef({ x: 0, y: 0 });
   const lastDeg = useRef(-1);
+  const lastMapState = useRef({ x: -999, z: -999, y: -999 });
 
   const posCurve = useMemo(() => {
     const pts = unitPath.samples.map(
@@ -403,7 +414,7 @@ function BlendWalkthroughRig({
       }
     };
     const onKU = (e: KeyboardEvent) => keys.current.delete(e.code);
-    const onMouseMove = (e: MouseEvent) => {
+    const onPointerMove = (e: PointerEvent) => {
       if (document.pointerLockElement) {
         if (autoPlay) onPauseAuto();
         yawPitchRef.current.yaw += e.movementX * 0.0024;
@@ -412,13 +423,14 @@ function BlendWalkthroughRig({
           -1.15,
           1.15,
         );
-      } else if (dragging.current) {
+      } else if (dragging.current && (activePtrId.current === null || e.pointerId === activePtrId.current)) {
         const dx = e.clientX - lastPtr.current.x;
         const dy = e.clientY - lastPtr.current.y;
         lastPtr.current = { x: e.clientX, y: e.clientY };
-        yawPitchRef.current.yaw -= dx * 0.005;
+        const sens = e.pointerType === 'touch' ? 0.0062 : 0.005;
+        yawPitchRef.current.yaw -= dx * sens;
         yawPitchRef.current.pitch = THREE.MathUtils.clamp(
-          yawPitchRef.current.pitch - dy * 0.004,
+          yawPitchRef.current.pitch - dy * (sens * 0.8),
           -1.15,
           1.15,
         );
@@ -427,12 +439,16 @@ function BlendWalkthroughRig({
     const onDown = (e: PointerEvent) => {
       if (!locked && dragTarget.current && dragTarget.current.contains(e.target as Node)) {
         dragging.current = true;
+        activePtrId.current = e.pointerId;
         lastPtr.current = { x: e.clientX, y: e.clientY };
         if (autoPlay) onPauseAuto();
       }
     };
-    const onUp = () => {
-      dragging.current = false;
+    const onUp = (e: PointerEvent) => {
+      if (activePtrId.current === null || e.pointerId === activePtrId.current) {
+        dragging.current = false;
+        activePtrId.current = null;
+      }
     };
     const onWheel = (e: WheelEvent) => {
       if (!(camera instanceof THREE.PerspectiveCamera)) return;
@@ -441,16 +457,18 @@ function BlendWalkthroughRig({
     };
     window.addEventListener('keydown', onKD);
     window.addEventListener('keyup', onKU);
-    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerdown', onDown);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     window.addEventListener('wheel', onWheel, { passive: true });
     return () => {
       window.removeEventListener('keydown', onKD);
       window.removeEventListener('keyup', onKU);
-      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('wheel', onWheel);
     };
   }, [locked, autoPlay, onPauseAuto, dragTarget, yawPitchRef, camera]);
@@ -553,18 +571,28 @@ function BlendWalkthroughRig({
     }
 
     if (minimapDotRef.current && minimapConeRef.current) {
-      minimapDotRef.current.setAttribute('cx', camera.position.x.toFixed(2));
-      minimapDotRef.current.setAttribute('cy', camera.position.z.toFixed(2));
-      const coneLen = 2.9;
-      const half = 0.52;
-      const x1 = camera.position.x + Math.sin(activeYaw - half) * coneLen;
-      const z1 = camera.position.z - Math.cos(activeYaw - half) * coneLen;
-      const x2 = camera.position.x + Math.sin(activeYaw + half) * coneLen;
-      const z2 = camera.position.z - Math.cos(activeYaw + half) * coneLen;
-      minimapConeRef.current.setAttribute(
-        'd',
-        `M ${camera.position.x.toFixed(2)} ${camera.position.z.toFixed(2)} L ${x1.toFixed(2)} ${z1.toFixed(2)} A ${coneLen} ${coneLen} 0 0 1 ${x2.toFixed(2)} ${z2.toFixed(2)} Z`,
-      );
+      const lm = lastMapState.current;
+      if (
+        Math.abs(camera.position.x - lm.x) > 0.03 ||
+        Math.abs(camera.position.z - lm.z) > 0.03 ||
+        Math.abs(activeYaw - lm.y) > 0.015
+      ) {
+        lm.x = camera.position.x;
+        lm.z = camera.position.z;
+        lm.y = activeYaw;
+        minimapDotRef.current.setAttribute('cx', camera.position.x.toFixed(2));
+        minimapDotRef.current.setAttribute('cy', camera.position.z.toFixed(2));
+        const coneLen = 2.9;
+        const half = 0.52;
+        const x1 = camera.position.x + Math.sin(activeYaw - half) * coneLen;
+        const z1 = camera.position.z - Math.cos(activeYaw - half) * coneLen;
+        const x2 = camera.position.x + Math.sin(activeYaw + half) * coneLen;
+        const z2 = camera.position.z - Math.cos(activeYaw + half) * coneLen;
+        minimapConeRef.current.setAttribute(
+          'd',
+          `M ${camera.position.x.toFixed(2)} ${camera.position.z.toFixed(2)} L ${x1.toFixed(2)} ${z1.toFixed(2)} A ${coneLen} ${coneLen} 0 0 1 ${x2.toFixed(2)} ${z2.toFixed(2)} Z`,
+        );
+      }
     }
   });
 
@@ -627,6 +655,12 @@ export default function WalkthroughScene({
   const [speed, setSpeed] = useState(1);
   const [resetKey, setResetKey] = useState(0);
   const [locked, setLocked] = useState(false);
+  const isMobile = useIsMobileDevice();
+  const [dpr, setDpr] = useState<[number, number]>([1, 1.5]);
+
+  useEffect(() => {
+    setDpr(isMobile ? [1, 1.25] : [1, 1.5]);
+  }, [isMobile]);
 
   const dragTargetRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
@@ -717,12 +751,12 @@ export default function WalkthroughScene({
       <div
         ref={dragTargetRef}
         onDoubleClick={togglePointerLock}
-        className={`h-full w-full ${locked ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'}`}
+        className={`h-full w-full touch-none ${locked ? 'cursor-none' : 'cursor-grab active:cursor-grabbing'}`}
       >
         {unitPath && (
           <Canvas
             key={`${flat.id}-${pathKey}-${mirrorX}`}
-            dpr={[1, 1.5]}
+            dpr={dpr}
             camera={{ fov: 66, near: 0.08, far: 650 }}
             gl={{
               antialias: true,
@@ -731,6 +765,10 @@ export default function WalkthroughScene({
               toneMappingExposure: light === 'night' ? 0.98 : 1.08,
             }}
           >
+            <PerformanceMonitor
+              onDecline={() => setDpr([0.85, 1])}
+              onIncline={() => setDpr(isMobile ? [1, 1.25] : [1, 1.5])}
+            />
             <Suspense fallback={null}>
               <BlendUnitModel url={glbUrl} mirrorX={mirrorX} light={light} />
               <BlendWalkthroughRig
@@ -971,7 +1009,7 @@ export default function WalkthroughScene({
       </div>
 
       {/* Bottom-Right Live Verified Path Minimap */}
-      <div className="hud-glass pointer-events-auto fixed bottom-6 right-5 z-30 flex w-44 flex-col overflow-hidden rounded-2xl p-2 md:right-7 md:bottom-7 md:w-48">
+      <div className="hud-glass pointer-events-auto fixed bottom-6 right-5 z-30 hidden w-44 flex-col overflow-hidden rounded-2xl p-2 sm:flex md:right-7 md:bottom-7 md:w-48">
         <p className="mb-1 flex items-center justify-between px-1 text-[9px] font-semibold uppercase tracking-[0.18em] text-white/60">
           <span>Flat {flat.id} Path</span>
           <span className="text-[#7ee0a8]">0 hits</span>
@@ -1002,8 +1040,3 @@ export default function WalkthroughScene({
     </div>
   );
 }
-
-useGLTF.preload('/models/blend/unit_4bhk.glb');
-useGLTF.preload('/models/blend/unit_4bhk_garden.glb');
-useGLTF.preload('/models/blend/unit_3bhk_l_t4.glb');
-useGLTF.preload('/models/blend/unit_3bhk_l_t3.glb');

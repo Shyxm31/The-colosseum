@@ -2,9 +2,11 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { PerformanceMonitor } from '@react-three/drei';
 import * as THREE from 'three';
 import { X } from 'lucide-react';
 import type { InteriorRoom, LightingMode, UnitKey } from '@/data/interiors';
+import { useIsMobileDevice } from '@/lib/devicePerf';
 import {
   CONCEPT_INTERIOR_ROOMS,
   ExactResidenceGLB,
@@ -93,7 +95,12 @@ export default function RoomLiveModal({
   onBook,
 }: RoomLiveModalProps) {
   const conceptTarget = useMemo(() => mapRoomToConceptView(room), [room]);
+  const isMobile = useIsMobileDevice();
+  const [dpr, setDpr] = useState<[number, number]>([1, 1.5]);
   const [heading, setHeading] = useState(Math.round(conceptTarget.yawDeg));
+  useEffect(() => {
+    setDpr(isMobile ? [1, 1.25] : [1, 1.5]);
+  }, [isMobile]);
   const yawPitchRef = useRef({
     yaw: THREE.MathUtils.degToRad(conceptTarget.yawDeg),
     pitch: 0,
@@ -163,10 +170,10 @@ export default function RoomLiveModal({
               dragRef.current.active = false;
               e.currentTarget.releasePointerCapture(e.pointerId);
             }}
-            className="h-full w-full cursor-grab active:cursor-grabbing"
+            className="h-full w-full touch-none cursor-grab active:cursor-grabbing"
           >
             <Canvas
-              dpr={[1, 1.5]}
+              dpr={dpr}
               camera={{ fov: 72, near: 0.08, far: 120 }}
               gl={{
                 antialias: true,
@@ -175,6 +182,10 @@ export default function RoomLiveModal({
                 toneMappingExposure: isNight ? 0.96 : 1.08,
               }}
             >
+              <PerformanceMonitor
+                onDecline={() => setDpr([0.85, 1])}
+                onIncline={() => setDpr(isMobile ? [1, 1.25] : [1, 1.5])}
+              />
               <color attach="background" args={[isNight ? '#0a1426' : isGolden ? '#d9b595' : '#a8cbe6']} />
               <hemisphereLight
                 args={[

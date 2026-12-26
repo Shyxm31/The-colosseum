@@ -35,6 +35,7 @@ import type { InteriorRoom, UnitKey } from '@/data/interiors';
 import type { Light } from '@/data/units';
 import { ArrivalCardArt, TowerFloorPlanThumb } from '@/components/MiniPlanThumb';
 import BookingModal from '@/components/BookingModal';
+import { useIsMobileDevice } from '@/lib/useIsMobileDevice';
 
 const Scene = dynamic(() => import('@/components/Scene'), {
   ssr: false,
@@ -111,6 +112,10 @@ export default function Home() {
   } | null>(null);
 
   const [bookingOpen, setBookingOpen] = useState(false);
+  const isMobile = useIsMobileDevice();
+  const isOverlayFullScreen = Boolean(walkthroughFlat || fullFloorPlanOpen);
+  // Keep only 1 WebGL context alive on mobile to avoid iOS/Android GPU memory crashes & lag
+  const mountMainScene = !(isMobile && isOverlayFullScreen);
 
   const isCutaway = tab === 'crown';
   const isArrival = tab === 'arrival';
@@ -242,33 +247,35 @@ export default function Home() {
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-[#11151d] select-none">
-      {/* Single unified persistent 3D WebGL world — Residences, Multi-Flat Floor Plan, In-Building Apartment Tour & Arrival */}
+      {/* Single unified persistent 3D WebGL world — unmounts behind opaque fullscreen overlays on mobile */}
       <div className="absolute inset-0">
-        <Scene
-          light={light}
-          active={!walkthroughFlat && !fullFloorPlanOpen}
-          sliceFloor={isCutaway ? cutawayFloor : null}
-          selectedFloor={selectedFloor}
-          hoveredFloor={hoveredFloor}
-          onHoverFloor={setHoveredFloor}
-          onSelectFloor={enterFloorCutaway}
-          selectedFlatId={isCutaway ? selectedFlatId : null}
-          hoveredFlatId={hoveredFlatId}
-          onHoverFlat={setHoveredFlatId}
-          onSelectFlat={handleSelectFlat}
-          onSelectRoom={handleSelectRoom}
-          arrivalMode={isArrival}
-          activeStopId={activeStopId}
-          onPickStop={handlePickStop}
-          focusKey={focusKey}
-          compassRef={compassRef}
-          tourPlaying={isCutaway && tourPlaying && !walkthroughFlat && !liveRoomState}
-          tourSpeed={tourSpeed}
-          tourResetKey={tourResetKey}
-          onTourPause={handleTourPause}
-          onTourLabelChange={setTourLabel}
-          tourProgressRef={tourProgressRef}
-        />
+        {mountMainScene && (
+          <Scene
+            light={light}
+            active={!isOverlayFullScreen}
+            sliceFloor={isCutaway ? cutawayFloor : null}
+            selectedFloor={selectedFloor}
+            hoveredFloor={hoveredFloor}
+            onHoverFloor={setHoveredFloor}
+            onSelectFloor={enterFloorCutaway}
+            selectedFlatId={isCutaway ? selectedFlatId : null}
+            hoveredFlatId={hoveredFlatId}
+            onHoverFlat={setHoveredFlatId}
+            onSelectFlat={handleSelectFlat}
+            onSelectRoom={handleSelectRoom}
+            arrivalMode={isArrival}
+            activeStopId={activeStopId}
+            onPickStop={handlePickStop}
+            focusKey={focusKey}
+            compassRef={compassRef}
+            tourPlaying={isCutaway && tourPlaying && !walkthroughFlat && !liveRoomState}
+            tourSpeed={tourSpeed}
+            tourResetKey={tourResetKey}
+            onTourPause={handleTourPause}
+            onTourLabelChange={setTourLabel}
+            tourProgressRef={tourProgressRef}
+          />
+        )}
       </div>
 
       {/* Subtle top & bottom atmospheric readability scrims */}
@@ -377,8 +384,8 @@ export default function Home() {
       </header>
 
       {/* Mobile Tab Bar */}
-      <div className="pointer-events-auto fixed inset-x-0 top-[76px] z-30 flex justify-center sm:hidden">
-        <div className="hud-glass flex items-center gap-1 rounded-full p-1">
+      <div className="pointer-events-auto fixed inset-x-0 top-[76px] z-30 flex justify-center px-3 sm:hidden">
+        <div className="hud-glass flex items-center gap-0.5 rounded-full p-1">
           {(
             [
               { id: 'residences', label: 'Residences' },
@@ -389,13 +396,21 @@ export default function Home() {
             <button
               key={item.id}
               onClick={() => handleSwitchTab(item.id)}
-              className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] ${
+              className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-[0.12em] ${
                 tab === item.id ? 'bg-white text-[#11151d]' : 'text-white/75'
               }`}
             >
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setFullFloorPlanOpen(true)}
+            className="flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[#f0cf8e]"
+          >
+            <Grid className="h-3 w-3" />
+            Full plan
+          </button>
         </div>
       </div>
 
